@@ -274,15 +274,38 @@ export async function buildCertificatePdfBytes(data: PDFData): Promise<{ bytes: 
     yPos += 10;
 
     // 4. Signatories
+    //
+    // Un signataire ayant effectivement signé affiche sa signature manuscrite dessinée à
+    // l'écran (purement visuelle — voir signature-capture.tsx) plutôt qu'un texte technique
+    // "Signé on-chain", pour un rendu proche d'un document papier traditionnel. La preuve
+    // réelle, elle, n'a pas changé : elle reste entièrement portée par l'empreinte SHA-256 et
+    // l'ancrage blockchain détaillés dans le bloc technique plus bas, jamais par cette image.
     checkPageBreak(30);
-    addText("ÉTAT DES SIGNATURES :", 11, true, [30, 30, 30]);
+    addText("SIGNATURES :", 11, true, [30, 30, 30]);
     yPos += 3;
     addText(`Statut : ${data.status}`, 9, false, [80, 80, 80]);
+    yPos += 2;
+    const SIGNATURE_IMG_WIDTH = 45;
+    const SIGNATURE_IMG_HEIGHT = 16;
     data.signatories.forEach((s) => {
-        let sigStatus = "Non signé";
-        if (s.hasSigned) sigStatus = "Signé on-chain";
-        if (s.isRegistered) sigStatus = "Inscrit";
-        addText(`• ${s.name || s.email} : ${sigStatus}`, 9, false, [80, 80, 80]);
+        if (s.hasSigned && s.signatureImage) {
+            checkPageBreak(SIGNATURE_IMG_HEIGHT + 14);
+            try {
+                doc.addImage(s.signatureImage, "PNG", margin, yPos, SIGNATURE_IMG_WIDTH, SIGNATURE_IMG_HEIGHT);
+            } catch {
+                // An unreadable/corrupt stored image must never break the whole certificate —
+                // fall through to the plain-text name below with no image, same as if none
+                // had ever been captured.
+            }
+            yPos += SIGNATURE_IMG_HEIGHT + 2;
+            addText("Lu et approuvé", 8, false, [120, 120, 120]);
+            addText(s.name || s.email, 9, true, [40, 40, 40]);
+            yPos += 3;
+        } else {
+            let sigStatus = "Non signé";
+            if (s.isRegistered) sigStatus = "Inscrit";
+            addText(`• ${s.name || s.email} : ${sigStatus}`, 9, false, [80, 80, 80]);
+        }
     });
 
     yPos += 10;

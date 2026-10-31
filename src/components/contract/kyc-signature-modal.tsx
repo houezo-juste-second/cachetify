@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useEffect } from "react"
+import { useState, useEffect, useRef } from "react"
 import {
   Dialog,
   DialogContent,
@@ -21,11 +21,15 @@ import {
 import { signatureLegalBasisClause } from "@/lib/contract-templates"
 import { computeSHA256, computeRemoteFileSHA256, downloadTextForVerification } from "@/lib/utils/hash"
 import { buildContractFileBaseName } from "@/lib/utils/contractNaming"
+import { SignatureCapture, type SignatureCaptureHandle } from "@/components/contract/signature-capture"
 
 interface KycSignatureModalProps {
   open: boolean
   onClose: () => void
-  onConfirm: () => Promise<void>
+  /** Reçoit l'image (PNG, data URL) de la signature manuscrite dessinée à l'écran — purement
+   *  visuelle, voir signature-capture.tsx ; la preuve réelle reste la transaction blockchain
+   *  déclenchée par l'appelant lui-même. */
+  onConfirm: (signatureImage: string) => Promise<void>
   contractTitle: string
   contractContent?: string
   originalHash?: string
@@ -78,6 +82,8 @@ export function KycSignatureModal({
   downloadUrl,
 }: KycSignatureModalProps) {
   const [agreed, setAgreed] = useState(false)
+  const [signatureEmpty, setSignatureEmpty] = useState(true)
+  const signatureRef = useRef<SignatureCaptureHandle>(null)
   const [signing, setSigning] = useState(false)
   const [done, setDone] = useState(false)
   const [calculatedHash, setCalculatedHash] = useState<string>("")
@@ -123,10 +129,11 @@ export function KycSignatureModal({
   }, [hasHashMismatch])
 
   const handleSubmit = async () => {
-    if (!agreed || hasHashMismatch) return
+    const signatureImage = signatureRef.current?.getSignatureImage()
+    if (!agreed || hasHashMismatch || !signatureImage) return
     try {
       setSigning(true)
-      await onConfirm()
+      await onConfirm(signatureImage)
       setDone(true)
     } catch {
       // error handled upstream
@@ -138,6 +145,8 @@ export function KycSignatureModal({
   const handleClose = () => {
     // Reset state on close
     setAgreed(false)
+    signatureRef.current?.clear()
+    setSignatureEmpty(true)
     setSigning(false)
     setDone(false)
     onClose()
@@ -311,6 +320,12 @@ export function KycSignatureModal({
                 </p>
               </div>
 
+              {/* Signature manuscrite */}
+              <div className="mb-4">
+                <p className="text-xs font-bold mb-2">Apposez votre signature</p>
+                <SignatureCapture ref={signatureRef} onChange={setSignatureEmpty} />
+              </div>
+
               {/* Case de consentement */}
               <div
                 className={`flex items-start gap-3 p-4 rounded-lg border cursor-pointer transition-all mb-5 ${
@@ -352,7 +367,7 @@ export function KycSignatureModal({
                 <Button
                   className="flex-1 gap-2"
                   onClick={handleSubmit}
-                  disabled={!agreed || hasHashMismatch || signing}
+                  disabled={!agreed || signatureEmpty || hasHashMismatch || signing}
                 >
                   {signing ? (
                     <>

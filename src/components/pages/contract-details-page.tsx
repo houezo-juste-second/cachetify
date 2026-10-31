@@ -44,6 +44,7 @@ import { PdfDocumentViewer } from "@/components/contract/pdf-document-viewer"
 import { IdentityVerificationModal } from "@/components/kyc/identity-verification-modal"
 import { AiBadge } from "../ui/ai-badge"
 import { ContractMarkdownRenderer } from "@/components/contract/contract-markdown-renderer"
+import { DeploySignatureCard } from "@/components/contract/deploy-signature-card"
 import { cn } from "@/components/ui/utils"
 import { getEffectiveStatus } from "@/lib/contract-status"
 import { formatReference } from "@/lib/utils/contractNaming"
@@ -65,6 +66,7 @@ export function ContractDetailsPage({ id, created }: ContractDetailsPageProps) {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [showKycModal, setShowKycModal] = useState(false)
+  const [showDeploySignature, setShowDeploySignature] = useState(false)
   const [showVerifyBeforeSign, setShowVerifyBeforeSign] = useState(false)
   const [showIdentityVerification, setShowIdentityVerification] = useState(false)
   const [isGeneratingPdf, setIsGeneratingPdf] = useState(false)
@@ -115,9 +117,25 @@ export function ContractDetailsPage({ id, created }: ContractDetailsPageProps) {
   // Partagé entre le téléchargement manuel (handleDownloadPDF) et le dépôt automatique du
   // certificat officiel (voir l'effet plus bas) — un seul et même contenu dans les deux cas.
   const buildCertificateDataFor = (c: Contract) => {
+    // Pour un contrat déployé, la signature manuscrite (purement visuelle — voir
+    // signature-capture.tsx) vit dans la ligne ContractSignatory (c.signatories, indexée par
+    // email), tandis que l'état "a signé" lui-même vient de la liste on-chain
+    // (c.metadata.signers, indexée par adresse de portefeuille) : il faut recouper les deux
+    // par adresse pour que le certificat affiche la bonne image en face du bon signataire.
+    const dbSignatoriesForPdf = (c as any).signatories || [];
     const signersForPdf = c.status === 'DRAFT_WAITING_SIGNERS' || c.status === 'READY_TO_DEPLOY'
-      ? (c as any).signatories.map((s: any) => ({ name: s.name || s.email, email: s.email, isRegistered: s.isRegistered }))
-      : (c.metadata?.signers || []).map((s: any) => ({ name: s.name || s.address, address: s.address, hasSigned: s.hasSigned }));
+      ? dbSignatoriesForPdf.map((s: any) => ({ name: s.name || s.email, email: s.email, isRegistered: s.isRegistered }))
+      : (c.metadata?.signers || []).map((s: any) => {
+          const dbMatch = dbSignatoriesForPdf.find(
+            (d: any) => d.walletAddress && s.address && d.walletAddress.toLowerCase() === s.address.toLowerCase()
+          );
+          return {
+            name: s.name || s.address,
+            address: s.address,
+            hasSigned: s.hasSigned,
+            signatureImage: dbMatch?.signatureImage,
+          };
+        });
 
     return {
       title: c.title,
@@ -265,7 +283,7 @@ export function ContractDetailsPage({ id, created }: ContractDetailsPageProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id])
 
-  const handleSign = async () => {
+  const handleSign = async (signatureImage: string) => {
     // The smart contract only understands the numeric on-chain contractId — never the
     // page's `id` prop directly, which can be the draft/cache row's UUID whenever this page
     // was reached via a link built from that UUID (e.g. the notification bell links to
@@ -283,6 +301,13 @@ export function ContractDetailsPage({ id, created }: ContractDetailsPageProps) {
     // that: a failed signature still flipped the modal to its success screen, and the page
     // then never updated because nothing had actually changed on-chain to sync.
     await signContract(String(contract.contractId))
+    // Purement visuelle (voir signature-capture.tsx) : la preuve réelle vient de la
+    // transaction ci-dessus, déjà confirmée on-chain au moment de cet appel. Volontairement
+    // best-effort — un échec de stockage de l'image ne doit jamais faire croire que la
+    // signature elle-même (bien réelle, déjà sur la blockchain) a échoué.
+    await contractsApi.saveSignatureImage(String(contract.contractId), signatureImage).catch((err) => {
+      console.warn('Failed to save signature image (signature itself already succeeded on-chain):', err)
+    })
     // The transaction succeeding on-chain doesn't mean the DB cache already reflects it —
     // that only happens once the background event listener's next poll catches it (every
     // ~15s in healthy conditions, and not at all if that listener is stalled or the RPC is
@@ -298,11 +323,25 @@ export function ContractDetailsPage({ id, created }: ContractDetailsPageProps) {
     await fetchDetails({ silent: true })
   }
 
-  const handleDeployDraft = async () => {
+  // Le créateur est lui-même signataire quand son adresse mail figure parmi les parties
+  // enregistrées pour ce contrat — dans ce cas, envoyer/déployer vaut aussi sa propre
+  // signature (voir deployContract.ts : le contrat intelligent inscrit automatiquement
+  // l'expéditeur de la transaction comme signataire), donc une signature manuscrite est
+  // requise avant l'envoi.
+  const creatorIsSignatory = !!user?.email && ((contract as any)?.signatories || []).some(
+    (s: any) => s.email?.toLowerCase() === user.email.toLowerCase()
+  );
+
+  const handleDeployDraft = async (signatureImage?: string) => {
     if (!contract || !isConnected) return;
     try {
       setLoading(true);
       const { contractId } = await deployDraftContract(contract as any, createContract, contractsApi.markDraftDeployed, account);
+      if (signatureImage) {
+        await contractsApi.saveSignatureImage(String(contractId), signatureImage).catch((err) => {
+          console.warn('Failed to save signature image (deployment itself already succeeded on-chain):', err)
+        });
+      }
       // Query-param route (see app/contract-details/page.tsx) — there is no
       // /contract-details/[id] path route, so a path-segment URL here would 404.
       window.location.href = `/contract-details?id=${contractId}`;
@@ -310,6 +349,14 @@ export function ContractDetailsPage({ id, created }: ContractDetailsPageProps) {
       setError("Erreur lors du déploiement : " + (err.message || "Erreur inconnue"));
       setLoading(false);
     }
+  }
+
+  const handleDeployButtonClick = () => {
+    if (creatorIsSignatory) {
+      setShowDeploySignature(true);
+      return;
+    }
+    handleDeployDraft();
   }
 
   const handleDepositEscrow = async () => {
@@ -520,6 +567,9 @@ export function ContractDetailsPage({ id, created }: ContractDetailsPageProps) {
     signedAt?: number | null
     isRegistered: boolean
     resendKind: "invite" | "sign" | null
+    /** Image (PNG, data URL) de la signature manuscrite dessinée à l'écran — purement
+     *  visuelle, voir signature-capture.tsx. */
+    signatureImage?: string | null
   }
 
   const signerRows: SignerRow[] = dbSignatories.length > 0
@@ -544,6 +594,7 @@ export function ContractDetailsPage({ id, created }: ContractDetailsPageProps) {
           hasSigned,
           signedAt: onChain?.signedAt,
           resendKind,
+          signatureImage: s.signatureImage,
         }
       })
     : signers.map((s: any, idx: number) => ({
@@ -557,6 +608,7 @@ export function ContractDetailsPage({ id, created }: ContractDetailsPageProps) {
         hasSigned: !!s.hasSigned,
         signedAt: s.signedAt,
         resendKind: null,
+        signatureImage: null,
       }))
 
   const signedCount = signerRows.filter(s => s.hasSigned).length
@@ -633,11 +685,11 @@ export function ContractDetailsPage({ id, created }: ContractDetailsPageProps) {
               {contract.status === 'READY_TO_DEPLOY' && isCreator && (
                  <Button
                  className="bg-[#FFC107] text-[#212121] hover:bg-[#FFB300] gap-2 px-6 font-bold"
-                 onClick={handleDeployDraft}
+                 onClick={handleDeployButtonClick}
                  disabled={loading}
                >
                  {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
-                 Déployer sur la blockchain
+                 {creatorIsSignatory ? "Signer et envoyer" : "Envoyer"}
                </Button>
               )}
             </div>
@@ -1014,18 +1066,27 @@ export function ContractDetailsPage({ id, created }: ContractDetailsPageProps) {
                       return (
                         <div key={signer.key} className="rounded-lg border bg-muted/30 p-3">
                           <div className="flex items-start gap-3">
-                            <div
-                              className={cn(
-                                "w-9 h-9 rounded-full flex items-center justify-center shrink-0",
-                                signer.hasSigned
-                                  ? "bg-green-500/20 text-green-600"
-                                  : signer.isRegistered
-                                    ? (isDeployed ? "bg-yellow-500/20 text-yellow-600" : "bg-blue-500/20 text-blue-500")
-                                    : "bg-orange-500/20 text-orange-500"
-                              )}
-                            >
-                              <StatusIcon className="w-4 h-4" />
-                            </div>
+                            {signer.hasSigned && signer.signatureImage ? (
+                              // Vignette de la signature manuscrite dessinée à l'écran —
+                              // purement visuelle (voir signature-capture.tsx), à la place de
+                              // l'icône de statut une fois signé.
+                              <div className="w-14 h-9 rounded-lg border border-border/60 bg-white flex items-center justify-center shrink-0 overflow-hidden">
+                                <img src={signer.signatureImage} alt={`Signature de ${signer.name}`} className="max-w-full max-h-full object-contain" />
+                              </div>
+                            ) : (
+                              <div
+                                className={cn(
+                                  "w-9 h-9 rounded-full flex items-center justify-center shrink-0",
+                                  signer.hasSigned
+                                    ? "bg-green-500/20 text-green-600"
+                                    : signer.isRegistered
+                                      ? (isDeployed ? "bg-yellow-500/20 text-yellow-600" : "bg-blue-500/20 text-blue-500")
+                                      : "bg-orange-500/20 text-orange-500"
+                                )}
+                              >
+                                <StatusIcon className="w-4 h-4" />
+                              </div>
+                            )}
                             <div className="flex-1 min-w-0">
                               <p className="text-sm font-bold truncate" title={signer.name}>{signer.name}</p>
                               {signer.email && signer.email !== signer.name && (
@@ -1229,6 +1290,15 @@ export function ContractDetailsPage({ id, created }: ContractDetailsPageProps) {
           downloadUrl={contract.ipfsHash ? ipfsApi.getDownloadUrl(contract.ipfsHash) : undefined}
         />
       )}
+
+      <DeploySignatureCard
+        open={showDeploySignature}
+        onClose={() => setShowDeploySignature(false)}
+        onConfirm={async (signatureImage) => {
+          await handleDeployDraft(signatureImage);
+          setShowDeploySignature(false);
+        }}
+      />
 
       {/* Ce contrat exige une identité vérifiée pour signer, et cet utilisateur — créateur ou
           simple signataire, peu importe — ne l'est pas encore. Bloque avant même d'ouvrir le
