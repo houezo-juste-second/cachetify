@@ -298,7 +298,7 @@ class AIService {
 
             const prompt = this.buildContractPrompt(templateType, maskedA, maskedB, additionalClauses, context);
 
-            const rawContent = await this._chat([
+            const draftMessages = [
                 {
                     role: 'system',
                     // Le public cible ne connaît pas le Markdown — un contrat truffé de #, **
@@ -308,7 +308,8 @@ class AIService {
                     content: 'Tu es un avocat d\'affaires expert. Tu rédiges des contrats juridiques professionnels, structurés et complets, en TEXTE BRUT et en français courant compréhensible par un non-juriste. N\'utilise JAMAIS de syntaxe Markdown ni aucun langage de balisage : pas de #, pas de **, pas de *, pas de _, pas de `, pas de tableaux avec des |. Tu n\'ajoutes aucun commentaire en dehors du contrat lui-même.',
                 },
                 { role: 'user', content: prompt },
-            ], { temperature: 0.2, max_tokens: 6000 });
+            ];
+            let rawContent = await this._chat(draftMessages, { temperature: 0.2, max_tokens: 6000 });
             // Groq compte le prompt + max_tokens contre la limite TPM du palier gratuit
             // (8000 tokens/minute pour ce modèle) — pas seulement ce qui est réellement
             // généré. 8192 dépassait systématiquement ce plafond dès que le prompt
@@ -317,6 +318,26 @@ class AIService {
             // 6000 laisse ~2000 tokens de marge pour le prompt (largement suffisant : les
             // sections imposées + rappel de clauses standards font quelques centaines de
             // tokens) tout en restant assez généreux pour un contrat complet en Markdown.
+
+            // Filet de sécurité constaté en pratique le 31 octobre 2026 : malgré la consigne du
+            // prompt, le modèle remplace parfois lui-même, dès ce tout premier jet, un marqueur
+            // de masquage pourtant fourni (ex. "[[PARTIE_A_NOM]]" pour un nom réellement donné)
+            // par un espace réservé lisible ("[nom à compléter]") — un cas que
+            // preservesAllMaskers ne peut pas rattraper plus loin dans le pipeline puisque le
+            // marqueur manque déjà dès ce premier jet, avant même d'atteindre
+            // selfReviewAndCorrect ou finalCoherenceCheck. On ne vérifie que les marqueurs de
+            // NOM (jamais ceux d'adresse, téléphone, RCCM...) : un contrat identifie toujours
+            // ses deux parties par leur nom dans le préambule, alors qu'il ne reprend pas
+            // forcément chaque autre champ mot pour mot dans le corps du texte — vérifier tous
+            // les marqueurs déclencherait une nouvelle tentative inutile à chaque fois qu'un
+            // champ secondaire, bien que fourni, n'est simplement pas répété ailleurs dans le
+            // contrat. Une seule nouvelle tentative : perdre définitivement une donnée réelle
+            // fournie par l'utilisateur est pire qu'un appel Groq supplémentaire.
+            const nomMarkers = maskEntries.filter((e) => e.marker.endsWith('_NOM]]')).map((e) => e.marker).join(' ');
+            if (nomMarkers && !this.preservesAllMaskers(nomMarkers, rawContent)) {
+                logger.warn(`generateContract: marqueur(s) de masquage de nom manquant(s) dans le premier jet pour le type ${templateType}, nouvelle tentative`);
+                rawContent = await this._chat(draftMessages, { temperature: 0.2, max_tokens: 6000 });
+            }
 
             const { content: correctedContent, hadIssues } = await this.selfReviewAndCorrect(rawContent, templateType);
             // La relecture finale de cohérence est un appel Groq à part entière (prompt ~=
@@ -744,7 +765,7 @@ Rédige un contrat complet, en TEXTE BRUT uniquement — aucun symbole Markdown 
 - Chaque article commence sur sa propre ligne par "Article N - Titre de l'article" (numérotation continue, sans autre symbole devant).
 - Les paragraphes sont séparés par une ligne vide.
 - Pour l'article final ("Signatures et date"), rédige uniquement une formule de clôture en texte (lieu, date, nombre d'exemplaires, mention que chaque partie signe électroniquement via la plateforme) — NE DESSINE JAMAIS de tableau, de grille ou de lignes de signature manuscrite : la signature elle-même est gérée séparément par la plateforme, pas dans ce texte.
-- Pour identifier une partie, n'utilise QUE les informations effectivement fournies ci-dessus. Si une information (adresse, téléphone, date de naissance, RCCM, IFU, représentant légal...) n'est pas fournie, ne l'invente jamais, n'écris aucun espace réservé ni mention du type "né(e) le ___" ou "domicilié(e) à ___", et n'écris surtout jamais de texte entre crochets doubles comme "[[PARTIE_A_ADRESSE]]" — ce ne sont pas des champs à recopier mais une protection interne que tu ne dois jamais reproduire ni imiter, y compris pour un champ absent. Omets simplement la précision manquante.
+- Pour identifier une partie, n'utilise QUE les informations effectivement fournies ci-dessus, en respectant deux règles bien distinctes. Première règle : si la valeur d'un champ, telle qu'elle apparaît ci-dessus, est déjà un texte entre crochets doubles comme "[[PARTIE_A_NOM]]" ou "[[PARTIE_A_ADRESSE]]", c'est la vraie valeur de ce champ (une protection technique appliquée avant de te l'envoyer) : tu DOIS la recopier EXACTEMENT telle quelle, caractère pour caractère, à l'endroit où tu aurais normalement écrit ce nom/cette adresse/etc. Ne la remplace JAMAIS par un espace réservé lisible comme "[nom à compléter]", ne l'omets jamais, ne cherche jamais à deviner ce qu'elle désigne. Seconde règle, différente : si un champ (adresse, téléphone, date de naissance, RCCM, IFU, représentant légal...) est au contraire absent ci-dessus (aucune valeur, ni normale ni entre crochets doubles), n'invente jamais sa valeur, n'écris aucun espace réservé ni mention du type "né(e) le ___" ou "domicilié(e) à ___", et n'écris surtout jamais toi-même un texte entre crochets doubles comme "[[PARTIE_A_ADRESSE]]" pour ce champ : omets simplement la précision manquante.
 - Quand tu cites une loi béninoise précise (numéro, date, intitulé), ne cite QUE celles qui te sont explicitement fournies ci-dessus (par exemple dans la section "RÈGLES LÉGALES À RESPECTER"). Pour tout autre point de droit (signature électronique, protection des données, droit applicable...), renvoie-toi au "droit béninois en vigueur" ou à la "réglementation béninoise applicable" en général, SANS inventer de numéro de loi, de date ou d'intitulé précis que tu n'es pas certain d'avoir reçu ci-dessus — une référence inventée, même plausible, est pire qu'une formule générale.
 
 Utilise un langage juridique précis et professionnel, en français courant compréhensible par un non-juriste.`;
