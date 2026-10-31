@@ -306,14 +306,18 @@ describe('selfReviewAndCorrect + finalCoherenceCheck (relecture après rédactio
     const partyA = { name: 'Jean DOSSOU', email: 'jean.dossou@example.com' };
     const partyB = { name: 'ACME SARL', email: 'contact@acme.bj' };
 
-    it("ne relance pas de passe de correction si l'audit interne ne relève aucun problème, mais relit quand même la cohérence", async () => {
+    it("n'effectue aucune passe supplémentaire (ni correction, ni relecture finale) si l'audit interne ne relève aucun problème", async () => {
+        // Économie de tokens (quota journalier Groq serré, ~66000 tokens/contrat observés
+        // en pratique le 31 octobre 2026 avant cette optimisation) : la relecture finale est
+        // un appel Groq à part entière sur le contrat entier ; quand l'audit interne ne relève
+        // rien, le premier jet n'a pas de raison d'être systématiquement incohérent au point de
+        // justifier cet appel supplémentaire.
         mockChatResponse('CONTRAT\n\nArticle 1 - Objet\nTexte du premier jet.'); // rédaction
         mockChatResponse('PROBLÈMES:\nSUGGESTIONS:\n'); // audit interne : rien à corriger
-        mockChatResponse('CONTRAT\n\nArticle 1 - Objet\nTexte du premier jet.'); // relecture finale : rien à changer
 
         const result = await aiService.generateContract('freelance', partyA, partyB, [], '');
 
-        expect(mockCreate).toHaveBeenCalledTimes(3); // rédaction + audit + relecture finale, pas de 4e appel de correction
+        expect(mockCreate).toHaveBeenCalledTimes(2); // rédaction + audit, pas de correction ni de relecture finale
         expect(result.content).toContain('Texte du premier jet.');
     });
 
@@ -330,35 +334,40 @@ describe('selfReviewAndCorrect + finalCoherenceCheck (relecture après rédactio
         expect(result.content).not.toContain('Premier jet avec un défaut.');
     });
 
-    it("retombe sur le premier jet si la passe de correction automatique échoue", async () => {
+    it("retombe sur le premier jet, sans relecture finale, si la passe de correction automatique échoue", async () => {
+        // Quand correctFromFindings échoue, selfReviewAndCorrect retombe sur le premier jet
+        // ET le signale comme "sans problème traité" (hadIssues: false) : la relecture finale
+        // est donc elle aussi sautée, plutôt que dépensée sur un texte qu'aucune correction n'a
+        // modifié.
         mockChatResponse('CONTRAT\n\nArticle 1 - Objet\nPremier jet.'); // rédaction
         mockChatResponse('PROBLÈMES:\n- Un problème\nSUGGESTIONS:\n'); // audit interne
         mockCreate.mockRejectedValueOnce(new Error('Rate limit')); // correction : échoue
-        mockChatResponse('CONTRAT\n\nArticle 1 - Objet\nPremier jet.'); // relecture finale, sur le texte non corrigé
 
         const result = await aiService.generateContract('freelance', partyA, partyB, [], '');
 
+        expect(mockCreate).toHaveBeenCalledTimes(3); // rédaction + audit + correction (échouée), pas de relecture finale
         expect(result.content).toContain('Premier jet.');
     });
 
-    it("applique la correction de grammaire/cohérence relevée par la relecture finale", async () => {
-        mockChatResponse('CONTRAT\n\nArticle 1 - Objet\nLe Prestataire fourni le livrable.'); // rédaction (faute d'accord)
-        mockChatResponse('PROBLÈMES:\nSUGGESTIONS:\n'); // audit interne : rien à corriger sur le fond
-        mockChatResponse('CONTRAT\n\nArticle 1 - Objet\nLe Prestataire fournit le livrable.'); // relecture finale : corrige la faute
-
-        const result = await aiService.generateContract('freelance', partyA, partyB, [], '');
-
-        expect(result.content).toContain('Le Prestataire fournit le livrable.');
+    it("finalCoherenceCheck applique elle-même la correction de grammaire/cohérence quand on l'appelle", async () => {
+        // Depuis que generateContract ne lance plus cette passe que si l'auto-relecture a
+        // trouvé un problème, ce test exerce finalCoherenceCheck directement plutôt que via
+        // generateContract, pour continuer à couvrir sa logique de correction de grammaire
+        // indépendamment de ce choix d'orchestration.
+        mockChatResponse('CONTRAT\n\nArticle 1 - Objet\nLe Prestataire fournit le livrable.');
+        const result = await aiService.finalCoherenceCheck('CONTRAT\n\nArticle 1 - Objet\nLe Prestataire fourni le livrable.', 'freelance');
+        expect(result).toContain('Le Prestataire fournit le livrable.');
     });
 
-    it("retombe sur la version précédente si la relecture finale échoue", async () => {
-        mockChatResponse('CONTRAT\n\nArticle 1 - Objet\nTexte du premier jet.'); // rédaction
-        mockChatResponse('PROBLÈMES:\nSUGGESTIONS:\n'); // audit interne
+    it("retombe sur la version précédente si la relecture finale échoue, après une correction qui a réussi", async () => {
+        mockChatResponse('CONTRAT\n\nArticle 1 - Objet\nPremier jet avec un défaut.'); // rédaction
+        mockChatResponse('PROBLÈMES:\n- Absence de clause de résiliation\nSUGGESTIONS:\n'); // audit interne
+        mockChatResponse('CONTRAT\n\nArticle 1 - Objet\nTexte corrigé avec clause de résiliation.'); // correction : réussit
         mockCreate.mockRejectedValueOnce(new Error('Rate limit')); // relecture finale : échoue
 
         const result = await aiService.generateContract('freelance', partyA, partyB, [], '');
 
-        expect(result.content).toContain('Texte du premier jet.');
+        expect(result.content).toContain('Texte corrigé avec clause de résiliation.');
     });
 
     it("écarte une correction tronquée (finish_reason=length) au lieu de renvoyer un contrat cassé", async () => {
@@ -374,14 +383,15 @@ describe('selfReviewAndCorrect + finalCoherenceCheck (relecture après rédactio
     });
 
     it("écarte une relecture finale tronquée (finish_reason=length) au lieu de renvoyer un contrat cassé", async () => {
-        mockChatResponse('CONTRAT\n\nArticle 1 - Objet\nTexte du premier jet.'); // rédaction
-        mockChatResponse('PROBLÈMES:\nSUGGESTIONS:\n'); // audit interne : rien à corriger
+        mockChatResponse('CONTRAT\n\nArticle 1 - Objet\nPremier jet avec un défaut.'); // rédaction
+        mockChatResponse('PROBLÈMES:\n- Absence de clause de résiliation\nSUGGESTIONS:\n'); // audit interne : un problème, donc la relecture finale sera bien lancée
+        mockChatResponse('CONTRAT\n\nArticle 1 - Objet\nTexte corrigé avec clause de résiliation.'); // correction : réussit
         mockChatResponseTruncated('CONTRAT\n\nArticle 1 - Objet\nTexte relu mais coupé en plein mil'); // relecture tronquée
 
         const result = await aiService.generateContract('freelance', partyA, partyB, [], '');
 
         expect(result.content).not.toContain('coupé en plein mil');
-        expect(result.content).toContain('Texte du premier jet.');
+        expect(result.content).toContain('Texte corrigé avec clause de résiliation.');
     });
 });
 

@@ -318,8 +318,18 @@ class AIService {
             // sections imposées + rappel de clauses standards font quelques centaines de
             // tokens) tout en restant assez généreux pour un contrat complet en Markdown.
 
-            const correctedContent = await this.selfReviewAndCorrect(rawContent, templateType);
-            const reviewedContent = await this.finalCoherenceCheck(correctedContent, templateType);
+            const { content: correctedContent, hadIssues } = await this.selfReviewAndCorrect(rawContent, templateType);
+            // La relecture finale de cohérence est un appel Groq à part entière (prompt ~=
+            // le contrat entier) ; quand l'auto-relecture n'a rien trouvé à corriger, le
+            // premier jet est déjà passé par un modèle à temperature 0.2 une seule fois et n'a
+            // aucune raison d'être systématiquement plus incohérent qu'une version "corrigée"
+            // qui, elle, aurait justifié cette seconde passe. On ne la lance donc que si
+            // l'auto-relecture a effectivement modifié le contrat — ce qui réduit le nombre
+            // d'appels Groq (donc le coût en tokens/jour) sans l'appliquer sur un texte où rien
+            // n'a changé.
+            const reviewedContent = hadIssues
+                ? await this.finalCoherenceCheck(correctedContent, templateType)
+                : correctedContent;
 
             const content = this.stripStrayMaskMarkers(this.unmaskText(reviewedContent, maskEntries), templateType);
             const suggestions = this.extractClauseSuggestions(content);
@@ -360,14 +370,14 @@ class AIService {
             ], { max_tokens: 2048, temperature: 0 });
 
             const { issues, suggestions } = this.parseValidation(auditText);
-            if (issues.length === 0) return maskedContent;
+            if (issues.length === 0) return { content: maskedContent, hadIssues: false };
 
             const corrected = await this.correctFromFindings(maskedContent, issues, suggestions);
             logger.info(`Contract self-review corrected ${issues.length} issue(s) before returning, template ${templateType}`);
-            return corrected;
+            return { content: corrected, hadIssues: true };
         } catch (error) {
             logger.warn('Self-review/correction pass failed, returning first-draft contract instead:', error);
-            return maskedContent;
+            return { content: maskedContent, hadIssues: false };
         }
     }
 
