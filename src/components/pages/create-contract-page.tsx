@@ -323,21 +323,24 @@ export function CreateContractPage({ template }: CreateContractPageProps = {}) {
 
   // ─── UI Templates ───────────────────────────────────────────────────────────
 
-  // cdi, cdd, location et custom sont volontairement commentés ci-dessous (code conservé, pas
-  // supprimé) : les trois premiers sont des relations employeur/salarié ou bailleur/locataire,
-  // hors du cœur de cible du mémoire -- un petit prestataire et ses clients (voir chapitre
-  // 1/2, choix de cadrage) ; "Personnalisé" n'a pas de liste d'articles obligatoires propre
-  // (TEMPLATE_SECTIONS.custom est un squelette générique) et n'a donc pas sa place dans une
-  // démonstration centrée sur des types précis. Le reste du code continue de les prendre en
-  // charge normalement (TEMPLATE_SECTIONS côté IA dans ai.js, détection de type à l'import PDF,
-  // contrats déjà créés avec l'un de ces types) : seule cette liste de sélection à la création
-  // est concernée. Pour réactiver un type, décommenter sa ligne ci-dessous.
+  // cdi, cdd, location, nda et custom sont volontairement commentés ci-dessous (code
+  // conservé, pas supprimé) : cdi/cdd/location sont des relations employeur/salarié ou
+  // bailleur/locataire, hors du cœur de cible du mémoire -- un petit prestataire et ses
+  // clients (voir chapitre 1/2, choix de cadrage) ; "Personnalisé" n'a pas de liste
+  // d'articles obligatoires propre (TEMPLATE_SECTIONS.custom est un squelette générique) ;
+  // "nda" n'a, après recherche, aucun texte béninois dédié (ni sur le secret des affaires, ni
+  // sur les accords de confidentialité) -- seul le droit commun des contrats s'y applique,
+  // contrairement aux deux types restants (freelance : loi n°2007-21, art. 5 ; commercial :
+  // AUDCG OHADA). Le reste du code continue de les prendre en charge normalement
+  // (TEMPLATE_SECTIONS côté IA dans ai.js, détection de type à l'import PDF, contrats déjà
+  // créés avec l'un de ces types) : seule cette liste de sélection à la création est
+  // concernée. Pour réactiver un type, décommenter sa ligne ci-dessous.
   const contractTemplatesUI = [
     { id: "pdf_upload", name: "Importer PDF", icon: FileSignature, description: "Uploader un contrat existant" },
     // { id: "cdi", name: "CDI", icon: TEMPLATE_ICONS["cdi"] ?? FileText, description: "Contrat de travail à durée indéterminée" },
     // { id: "cdd", name: "CDD", icon: TEMPLATE_ICONS["cdd"] ?? FileText, description: "Contrat de travail à durée déterminée" },
     ...CONTRACT_TEMPLATES
-      .filter((t) => !["custom", "cdi", "cdd", "location"].includes(t.id))
+      .filter((t) => !["custom", "cdi", "cdd", "location", "nda"].includes(t.id))
       .map((t) => ({
         id: t.id,
         name: t.name,
@@ -345,6 +348,7 @@ export function CreateContractPage({ template }: CreateContractPageProps = {}) {
         description: t.description,
       })),
     // { id: "location", name: "Location", icon: TEMPLATE_ICONS["location"] ?? FileText, description: "Bail de location immobilière" },
+    // { id: "nda", name: "NDA", icon: TEMPLATE_ICONS["nda"] ?? FileText, description: "Accord de confidentialité" },
     // { id: "custom", name: "Personnalisé", icon: FileText, description: "Créer un contrat sur mesure" },
   ];
 
