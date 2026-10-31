@@ -19,7 +19,14 @@ jest.mock('../../config', () => ({ config: { groqApiKey: 'test-key', groqModel: 
 const aiService = require('../ai');
 
 function mockChatResponse(content) {
-    mockCreate.mockResolvedValueOnce({ choices: [{ message: { content } }] });
+    mockCreate.mockResolvedValueOnce({ choices: [{ message: { content }, finish_reason: 'stop' }] });
+}
+
+// Simule une réponse coupée par max_tokens (finish_reason: 'length') plutôt que terminée
+// naturellement par le modèle — ce que Groq renvoie pour un contrat tronqué en plein milieu
+// de phrase, constaté en pratique sur un essai réel avec correctFromFindings/finalCoherenceCheck.
+function mockChatResponseTruncated(content) {
+    mockCreate.mockResolvedValueOnce({ choices: [{ message: { content }, finish_reason: 'length' }] });
 }
 
 beforeEach(() => {
@@ -203,12 +210,31 @@ describe('validateContract (essai E2 : vérification de conformité)', () => {
         expect(result.issues).toHaveLength(0);
     });
 
-    it("tronque le contrat soumis à 9000 caractères avant de l'envoyer au modèle", async () => {
+    it("tronque le contrat soumis à 20000 caractères avant de l'envoyer au modèle", async () => {
         mockChatResponse('PROBLÈMES:\nSUGGESTIONS:\n');
-        const longContract = 'A'.repeat(20000);
+        const longContract = 'A'.repeat(30000);
         await aiService.validateContract(longContract);
         const sentContent = mockCreate.mock.calls[0][0].messages[1].content;
-        expect(sentContent.length).toBeLessThan(9200);
+        expect(sentContent.length).toBeLessThan(20200);
+    });
+
+    it("ne tronque plus l'article de droit applicable d'un contrat de taille réaliste après auto-correction (~11000 caractères)", async () => {
+        // Régression constatée en pratique le 31 octobre 2026 : l'ancienne limite de 9000
+        // caractères (posée quand "un contrat réel généré fait ~6150 caractères") coupait la
+        // fin des contrats une fois selfReviewAndCorrect ajouté, qui fait souvent grossir un
+        // contrat à 10 000-12 000 caractères en ajoutant les clauses qu'il juge manquantes —
+        // l'audit déclarait alors à tort l'article "Droit applicable" absent, puisqu'il ne le
+        // voyait jamais.
+        mockChatResponse('PROBLÈMES:\nSUGGESTIONS:\n');
+        const longContract = 'Article 1 - Objet\n' + 'Du texte de remplissage. '.repeat(400)
+            + '\nArticle 18 - Résolution des litiges\nLe présent contrat est régi par le droit de la République du Bénin.';
+        expect(longContract.length).toBeGreaterThan(10000);
+
+        await aiService.validateContract(longContract);
+
+        const sentContent = mockCreate.mock.calls[0][0].messages[1].content;
+        expect(sentContent).toContain('Article 18 - Résolution des litiges');
+        expect(sentContent).toContain('droit de la République du Bénin');
     });
 });
 
@@ -319,6 +345,29 @@ describe('selfReviewAndCorrect + finalCoherenceCheck (relecture après rédactio
 
         const result = await aiService.generateContract('freelance', partyA, partyB, [], '');
 
+        expect(result.content).toContain('Texte du premier jet.');
+    });
+
+    it("écarte une correction tronquée (finish_reason=length) au lieu de renvoyer un contrat cassé", async () => {
+        mockChatResponse('CONTRAT\n\nArticle 1 - Objet\nPremier jet avec un défaut.'); // rédaction
+        mockChatResponse('PROBLÈMES:\n- Absence de clause de résiliation\nSUGGESTIONS:\n'); // audit interne
+        mockChatResponseTruncated('CONTRAT\n\nArticle 1 - Objet\nTexte corrigé mais coupé en plein mil'); // correction tronquée
+        mockChatResponse('CONTRAT\n\nArticle 1 - Objet\nPremier jet avec un défaut.'); // relecture finale, sur le texte non corrigé
+
+        const result = await aiService.generateContract('freelance', partyA, partyB, [], '');
+
+        expect(result.content).not.toContain('coupé en plein mil');
+        expect(result.content).toContain('Premier jet avec un défaut.');
+    });
+
+    it("écarte une relecture finale tronquée (finish_reason=length) au lieu de renvoyer un contrat cassé", async () => {
+        mockChatResponse('CONTRAT\n\nArticle 1 - Objet\nTexte du premier jet.'); // rédaction
+        mockChatResponse('PROBLÈMES:\nSUGGESTIONS:\n'); // audit interne : rien à corriger
+        mockChatResponseTruncated('CONTRAT\n\nArticle 1 - Objet\nTexte relu mais coupé en plein mil'); // relecture tronquée
+
+        const result = await aiService.generateContract('freelance', partyA, partyB, [], '');
+
+        expect(result.content).not.toContain('coupé en plein mil');
         expect(result.content).toContain('Texte du premier jet.');
     });
 });

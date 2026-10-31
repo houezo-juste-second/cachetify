@@ -150,13 +150,29 @@ class AIService {
 
     // ─── Méthode interne centrale ────────────────────────────────────────────────
     async _chat(messages, options = {}) {
+        const { content } = await this._chatWithMeta(messages, options);
+        return content;
+    }
+
+    // Comme _chat, mais expose aussi finish_reason — "length" signifie que la réponse a été
+    // coupée par max_tokens plutôt que terminée naturellement par le modèle. Nécessaire pour
+    // les passes qui réécrivent un document ENTIER (correctFromFindings, finalCoherenceCheck) :
+    // un texte coupé en plein milieu de phrase y remplaçait silencieusement un contrat complet
+    // par un contrat tronqué (sans article de conclusion ni clause de droit applicable),
+    // constaté en pratique sur un essai réel. _chat() seul ne peut pas distinguer les deux
+    // cas, puisqu'un texte tronqué n'est pas vide.
+    async _chatWithMeta(messages, options = {}) {
         const completion = await this.getClient().chat.completions.create({
             model: this.model,
             messages,
             temperature: options.temperature ?? 0.3,
             max_tokens: options.max_tokens ?? 4096,
         });
-        return completion.choices[0]?.message?.content?.trim() || '';
+        const choice = completion.choices[0];
+        return {
+            content: choice?.message?.content?.trim() || '',
+            finishReason: choice?.finish_reason || null,
+        };
     }
 
     // ─── Correction d'un input utilisateur ──────────────────────────────────────
@@ -351,12 +367,17 @@ class AIService {
      * passe de réécriture, jamais un dialogue multi-tours : le prompt contient déjà tout ce
      * dont le modèle a besoin.
      *
-     * max_tokens volontairement plus bas que les 6000 de la rédaction initiale : ici le
-     * prompt contient en plus le contrat ENTIER (pas seulement des consignes), ce qui
-     * rapproche le total prompt + max_tokens du plafond TPM de 8000 du palier Groq gratuit
-     * (voir le commentaire détaillé sur ce même plafond dans generateContract). Le texte
-     * corrigé n'a normalement pas à être plus long que l'original, donc 4096 reste largement
-     * suffisant tout en gardant de la marge.
+     * max_tokens généreux (5500) mais pas sans limite : ici le prompt contient en plus le
+     * contrat ENTIER (pas seulement des consignes), ce qui rapproche le total prompt +
+     * max_tokens du plafond TPM de 8000 du palier Groq gratuit (voir le commentaire détaillé
+     * sur ce même plafond dans generateContract) — et corriger des points relevés par un audit
+     * allonge souvent le contrat (clauses manquantes ajoutées), donc le texte corrigé peut
+     * être nettement plus long que l'original, pas juste égal. Pour un contrat déjà volumineux,
+     * cette seule limite ne suffit pas toujours à éviter une coupure : d'où la vérification de
+     * finish_reason ci-dessous, qui rejette une réponse tronquée plutôt que de renvoyer un
+     * contrat cassé (constaté en pratique : un contrat tronqué en plein milieu de phrase,
+     * sans article de conclusion ni clause de droit applicable, aurait sinon remplacé
+     * silencieusement un contrat complet).
      */
     async correctFromFindings(maskedContent, issues, suggestions) {
         const findings = [
@@ -364,17 +385,21 @@ class AIService {
             ...(suggestions || []).map((s) => `- (suggestion) ${s}`),
         ].join('\n');
 
-        const revised = await this._chat([
+        const { content: revised, finishReason } = await this._chatWithMeta([
             {
                 role: 'system',
-                content: 'Tu es un avocat d\'affaires expert. Tu corriges un contrat pour qu\'il ne présente plus aucun des problèmes listés et appliques les suggestions pertinentes, sans rien changer d\'autre que nécessaire. Tu réponds UNIQUEMENT avec le texte intégral du contrat corrigé, en TEXTE BRUT, sans aucun commentaire ni explication en dehors du contrat lui-même, et sans aucune syntaxe Markdown (pas de #, **, *, `, tableaux avec des |). Conserve la structure en articles ("Article N - Titre"). N\'invente aucune information absente et n\'écris jamais de texte entre crochets doubles comme "[[PARTIE_A_NOM]]".',
+                content: 'Tu es un avocat d\'affaires expert. Tu corriges un contrat pour qu\'il ne présente plus aucun des problèmes listés et appliques les suggestions pertinentes, sans rien changer d\'autre que nécessaire. Tu réponds UNIQUEMENT avec le texte intégral du contrat corrigé, en TEXTE BRUT, sans aucun commentaire ni explication en dehors du contrat lui-même, et sans aucune syntaxe Markdown (pas de #, **, *, `, tableaux avec des |). Conserve la structure en articles ("Article N - Titre"), et pour l\'article de signatures, une formule de clôture en texte uniquement — ne dessine JAMAIS de tableau, de grille ou de lignes de signature manuscrite. N\'invente aucune information absente et n\'écris jamais de texte entre crochets doubles comme "[[PARTIE_A_NOM]]".',
             },
             {
                 role: 'user',
                 content: `Voici un contrat et des points relevés par une vérification de conformité. Corrige le contrat en conséquence.\n\nPOINTS À TRAITER :\n${findings}\n\nCONTRAT À CORRIGER :\n${maskedContent}`,
             },
-        ], { temperature: 0.2, max_tokens: 4096 });
+        ], { temperature: 0.2, max_tokens: 5500 });
 
+        if (finishReason === 'length') {
+            logger.warn('correctFromFindings: réponse tronquée (finish_reason=length), contrat corrigé écarté');
+            return maskedContent;
+        }
         return (revised && revised.trim()) ? revised : maskedContent;
     }
 
@@ -393,17 +418,21 @@ class AIService {
      */
     async finalCoherenceCheck(maskedContent, templateType) {
         try {
-            const reviewed = await this._chat([
+            const { content: reviewed, finishReason } = await this._chatWithMeta([
                 {
                     role: 'system',
-                    content: 'Tu es un relecteur juridique rigoureux. Tu relis un contrat déjà rédigé pour corriger uniquement la grammaire, l\'orthographe et la cohérence interne (numérotation des articles, termes utilisés pour désigner chaque partie, dates, renvois internes) — jamais le fond ni les clauses elles-mêmes. Si le texte est déjà correct et cohérent, renvoie-le strictement à l\'identique. Tu réponds UNIQUEMENT avec le texte intégral, en TEXTE BRUT, sans aucun commentaire en dehors du contrat lui-même, sans aucune syntaxe Markdown (pas de #, **, *, `, tableaux avec des |), et sans écrire de texte entre crochets doubles comme "[[PARTIE_A_NOM]]".',
+                    content: 'Tu es un relecteur juridique rigoureux. Tu relis un contrat déjà rédigé pour corriger uniquement la grammaire, l\'orthographe et la cohérence interne (numérotation des articles, termes utilisés pour désigner chaque partie, dates, renvois internes) — jamais le fond ni les clauses elles-mêmes, et sans jamais introduire de tableau, de grille ou de lignes de signature manuscrite dans l\'article de signatures (une formule de clôture en texte uniquement). Si le texte est déjà correct et cohérent, renvoie-le strictement à l\'identique. Tu réponds UNIQUEMENT avec le texte intégral, en TEXTE BRUT, sans aucun commentaire en dehors du contrat lui-même, sans aucune syntaxe Markdown (pas de #, **, *, `, tableaux avec des |), et sans écrire de texte entre crochets doubles comme "[[PARTIE_A_NOM]]".',
                 },
                 {
                     role: 'user',
                     content: `Relis ce contrat et corrige toute erreur de grammaire, d'orthographe ou d'incohérence interne, sans changer le fond :\n\n${maskedContent}`,
                 },
-            ], { temperature: 0, max_tokens: 4096 });
+            ], { temperature: 0, max_tokens: 5500 });
 
+            if (finishReason === 'length') {
+                logger.warn(`finalCoherenceCheck: réponse tronquée (finish_reason=length) pour le type ${templateType}, version précédente conservée`);
+                return maskedContent;
+            }
             return (reviewed && reviewed.trim()) ? reviewed : maskedContent;
         } catch (error) {
             logger.warn(`Final coherence/grammar check failed for template ${templateType}, keeping previous version:`, error);
@@ -484,7 +513,7 @@ class AIService {
             if (partyBData) maskEntries.push(...this.maskPartyData(partyBData, 'PARTIE_B').entries);
 
             const maskedFull = this.maskText(contractText, maskEntries);
-            const { masked: maskedTruncated, entries: freeTextEntries } = this.maskFreeTextPii(maskedFull.substring(0, 9000));
+            const { masked: maskedTruncated, entries: freeTextEntries } = this.maskFreeTextPii(maskedFull.substring(0, 20000));
             const allEntries = [...maskEntries, ...freeTextEntries];
 
             const text = await this._chat([
@@ -494,14 +523,18 @@ class AIService {
                 },
                 {
                     role: 'user',
-                    // 9000 caractères (~2300 tokens) laissent largement la place à un contrat
-                    // complet généré par cette même IA (un contrat réel généré fait ~6150
-                    // caractères) tout en restant sous la limite TPM du palier Groq gratuit
-                    // (8000 tokens/minute, prompt + max_tokens compris — voir generateContract).
-                    // L'ancienne limite de 3000 tronquait silencieusement la moitié d'un
-                    // contrat normal (résiliation, juridiction, clause de signature jamais
-                    // vérifiées) alors que cette étape est présentée à l'utilisateur comme
-                    // obligatoire et complète.
+                    // Relevé le 31 octobre 2026 : la limite précédente (9000 caractères, posée
+                    // quand "un contrat réel généré fait ~6150 caractères") tronquait de
+                    // nouveau silencieusement la fin des contrats — exactement le même
+                    // symptôme que la limite de 3000 avant elle (résiliation, juridiction,
+                    // clause de signature jamais vues par l'audit), car selfReviewAndCorrect
+                    // (ajouté depuis) fait régulièrement grossir un contrat à 10 000-12 000
+                    // caractères en ajoutant les clauses qu'il juge manquantes. Un audit qui ne
+                    // voit pas l'article "Droit applicable" ne peut que le déclarer absent à
+                    // tort. 20000 caractères (~5000 tokens) laisse de la marge sur la taille
+                    // observée tout en restant sous la limite TPM du palier Groq gratuit (8000
+                    // tokens/minute, prompt + max_tokens compris — voir generateContract) avec
+                    // max_tokens à 2048 pour cet appel.
                     content: `Analyse ce contrat et identifie les problèmes de conformité et les suggestions d'amélioration :\n\n${maskedTruncated}`,
                 },
             ], { max_tokens: 2048, temperature: 0 });
