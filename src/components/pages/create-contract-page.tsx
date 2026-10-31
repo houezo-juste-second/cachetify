@@ -46,6 +46,7 @@ import { useRouter } from "next/navigation";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "../ui/tabs";
 import { ContractMarkdownRenderer } from "../contract/contract-markdown-renderer";
+import { DeploySignatureCard } from "../contract/deploy-signature-card";
 import { PdfDocumentViewer } from "../contract/pdf-document-viewer";
 import {
   CONTRACT_TEMPLATES,
@@ -155,6 +156,7 @@ export function CreateContractPage({ template }: CreateContractPageProps = {}) {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [readyToDeployDraft, setReadyToDeployDraft] = useState<{ id: string; ipfsHash: string; metadata: any; signatories: any[] } | null>(null);
   const [isDeploying, setIsDeploying] = useState(false);
+  const [showDeploySignature, setShowDeploySignature] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [generationFailed, setGenerationFailed] = useState(false);
   const [hasValidated, setHasValidated] = useState(false);
@@ -835,17 +837,42 @@ export function CreateContractPage({ template }: CreateContractPageProps = {}) {
     }
   };
 
-  const handleDeployNow = async () => {
+  // Le créateur est lui-même signataire quand son adresse mail figure parmi les parties
+  // enregistrées pour ce contrat — dans ce cas, envoyer/déployer vaut aussi sa propre
+  // signature (voir deployContract.ts : le contrat intelligent inscrit automatiquement
+  // l'expéditeur de la transaction comme signataire), donc une signature manuscrite est
+  // requise avant l'envoi, exactement comme pour les autres parties plus tard.
+  const creatorIsSignatory = !!user?.email && (readyToDeployDraft?.signatories || []).some(
+    (s: any) => s.email?.toLowerCase() === user.email.toLowerCase()
+  );
+
+  const handleDeployNow = async (signatureImage?: string) => {
     if (!readyToDeployDraft || !isConnected) return;
     setIsDeploying(true);
     setError(null);
     try {
       const { contractId } = await deployDraftContract(readyToDeployDraft as any, createContract, contractsApi.markDraftDeployed, account);
+      // Purement visuelle (voir signature-capture.tsx) : la preuve réelle vient de la
+      // transaction ci-dessus, déjà confirmée on-chain. Best-effort — un échec de stockage
+      // de l'image ne doit jamais faire croire que le déploiement/la signature a échoué.
+      if (signatureImage) {
+        await contractsApi.saveSignatureImage(String(contractId), signatureImage).catch((err) => {
+          console.warn('Failed to save signature image (deployment itself already succeeded on-chain):', err)
+        });
+      }
       window.location.href = `/contract-details?id=${contractId}`;
     } catch (err: any) {
       setError("Erreur lors du déploiement : " + (err.message || "Erreur inconnue"));
       setIsDeploying(false);
     }
+  };
+
+  const handleDeployButtonClick = () => {
+    if (creatorIsSignatory) {
+      setShowDeploySignature(true);
+      return;
+    }
+    handleDeployNow();
   };
 
   const updateFormData = (section: keyof typeof formData, field: string, value: any) => {
@@ -1815,24 +1842,33 @@ export function CreateContractPage({ template }: CreateContractPageProps = {}) {
                 </Button>
                 <Button
                   className="bg-[#FFC107] text-[#212121] hover:bg-[#FFB300] px-8 font-bold"
-                  onClick={handleDeployNow}
+                  onClick={handleDeployButtonClick}
                   disabled={isDeploying || !isConnected}
                 >
                   {isDeploying ? (
                     <>
                       <Loader2 className="w-5 h-5 mr-2 animate-spin" />
-                      Déploiement...
+                      Envoi...
                     </>
                   ) : (
                     <>
                       <Send className="w-5 h-5 mr-2" />
-                      Déployer maintenant
+                      {creatorIsSignatory ? "Signer et envoyer" : "Envoyer"}
                     </>
                   )}
                 </Button>
               </div>
             </Card>
           )}
+
+          <DeploySignatureCard
+            open={showDeploySignature}
+            onClose={() => setShowDeploySignature(false)}
+            onConfirm={async (signatureImage) => {
+              await handleDeployNow(signatureImage);
+              setShowDeploySignature(false);
+            }}
+          />
 
           {/* ── STEP 4: Signatories ── */}
           {currentStep === 4 && !readyToDeployDraft && (
