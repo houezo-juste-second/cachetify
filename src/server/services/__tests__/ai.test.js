@@ -422,4 +422,24 @@ describe('applyAuditRecommendations (bouton "Corriger automatiquement")', () => 
         expect(result.content).toContain('avec clause de résiliation');
         expect(result.content).not.toContain('[[PARTIE_A_NOM]]');
     });
+
+    it("écarte une correction qui remplace un marqueur par un espace réservé lisible, et garde les vraies coordonnées", async () => {
+        // Régression constatée en pratique le 31 octobre 2026 : l'audit, qui ne voit que le
+        // texte masqué, peut signaler "[[PARTIE_A_NOM]]" comme une information manquante ; la
+        // correction "répare" alors ce signalement en replaçant le marqueur par un espace
+        // réservé humain ("[nom du Client à compléter]") au lieu de le recopier tel quel — ce
+        // qui empêche le vrai nom, pourtant fourni, d'être jamais réinséré.
+        mockChatResponse('CONTRAT\n\nArticle 1 - Objet\n[nom du Client à compléter] et [[PARTIE_B_NOM]], avec clause de résiliation.'); // correction : marqueur A perdu
+        mockChatResponse('CONTRAT\n\nArticle 1 - Objet\n[[PARTIE_A_NOM]] et [[PARTIE_B_NOM]], avec clause de résiliation.'); // relecture finale (sur le texte écarté, donc l'original)
+
+        const result = await aiService.applyAuditRecommendations(
+            contractText,
+            ['Informations manquantes : le nom du Client'],
+            [],
+            { partyAData: partyA, partyBData: partyB }
+        );
+
+        expect(result.content).toContain('Jean DOSSOU');
+        expect(result.content).not.toContain('à compléter');
+    });
 });

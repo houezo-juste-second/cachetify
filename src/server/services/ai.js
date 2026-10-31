@@ -248,6 +248,19 @@ class AIService {
         return text.replace(/\[\[[A-Z0-9_]+\]\]/g, '');
     }
 
+    // Filet de sécurité pour correctFromFindings/finalCoherenceCheck : constaté en pratique,
+    // un audit qui ne voit que le texte masqué peut raisonnablement lire "[[PARTIE_A_NOM]]"
+    // comme une donnée manquante et le signaler comme tel ("informations manquantes") — la
+    // passe de correction, en traitant ce signalement, remplace alors le marqueur par un
+    // espace réservé lisible ("[nom du Client à compléter]") au lieu de le recopier tel quel,
+    // ce qui casse unmaskText() : le vrai nom, pourtant fourni par l'utilisateur, n'est alors
+    // JAMAIS réinséré dans le contrat final. Si un marqueur présent dans le texte d'entrée a
+    // disparu du texte de sortie, la révision est rejetée au profit de la version précédente.
+    preservesAllMaskers(before, after) {
+        const markers = before.match(/\[\[[A-Z0-9_]+\]\]/g) || [];
+        return markers.every((m) => after.includes(m));
+    }
+
     // Filet de sécurité pour validateContract : un contrat peut contenir un courriel ou un
     // numéro de téléphone qui ne correspond à aucun champ de formulaire connu (contrat
     // importé, retapé à la main). Remplace ce qui ressemble à ces motifs par un marqueur
@@ -388,7 +401,7 @@ class AIService {
         const { content: revised, finishReason } = await this._chatWithMeta([
             {
                 role: 'system',
-                content: 'Tu es un avocat d\'affaires expert. Tu corriges un contrat pour qu\'il ne présente plus aucun des problèmes listés et appliques les suggestions pertinentes, sans rien changer d\'autre que nécessaire. Tu réponds UNIQUEMENT avec le texte intégral du contrat corrigé, en TEXTE BRUT, sans aucun commentaire ni explication en dehors du contrat lui-même, et sans aucune syntaxe Markdown (pas de #, **, *, `, tableaux avec des |). Conserve la structure en articles ("Article N - Titre"), et pour l\'article de signatures, une formule de clôture en texte uniquement — ne dessine JAMAIS de tableau, de grille ou de lignes de signature manuscrite. N\'invente aucune information absente et n\'écris jamais de texte entre crochets doubles comme "[[PARTIE_A_NOM]]". Ne cite un numéro de loi béninoise précis que si le contrat à corriger le contient déjà ou que les points à traiter te le fournissent explicitement ; sinon, renvoie-toi au "droit béninois en vigueur" en général plutôt que d\'inventer une référence précise.',
+                content: 'Tu es un avocat d\'affaires expert. Tu corriges un contrat pour qu\'il ne présente plus aucun des problèmes listés et appliques les suggestions pertinentes, sans rien changer d\'autre que nécessaire. Tu réponds UNIQUEMENT avec le texte intégral du contrat corrigé, en TEXTE BRUT, sans aucun commentaire ni explication en dehors du contrat lui-même, et sans aucune syntaxe Markdown (pas de #, **, *, `, tableaux avec des |). Conserve la structure en articles ("Article N - Titre"), et pour l\'article de signatures, une formule de clôture en texte uniquement — ne dessine JAMAIS de tableau, de grille ou de lignes de signature manuscrite. Si un point à traiter semble signaler qu\'une information (nom, adresse...) est manquante ALORS QUE le contrat contient déjà un texte entre crochets doubles comme "[[PARTIE_A_NOM]]" à cet endroit, ignore ce point précis : ce texte est une protection technique interne, pas une donnée manquante, et tu dois le recopier EXACTEMENT tel quel, caractère pour caractère, sans jamais le remplacer par un espace réservé lisible comme "[nom à compléter]" ni par quoi que ce soit d\'autre. En dehors de ce cas, n\'invente aucune information réellement absente. Ne cite un numéro de loi béninoise précis que si le contrat à corriger le contient déjà ou que les points à traiter te le fournissent explicitement ; sinon, renvoie-toi au "droit béninois en vigueur" en général plutôt que d\'inventer une référence précise.',
             },
             {
                 role: 'user',
@@ -398,6 +411,10 @@ class AIService {
 
         if (finishReason === 'length') {
             logger.warn('correctFromFindings: réponse tronquée (finish_reason=length), contrat corrigé écarté');
+            return maskedContent;
+        }
+        if (revised && revised.trim() && !this.preservesAllMaskers(maskedContent, revised)) {
+            logger.warn('correctFromFindings: un marqueur de masquage a disparu de la réponse (probablement remplacé par un espace réservé par erreur), contrat corrigé écarté');
             return maskedContent;
         }
         return (revised && revised.trim()) ? revised : maskedContent;
@@ -421,7 +438,7 @@ class AIService {
             const { content: reviewed, finishReason } = await this._chatWithMeta([
                 {
                     role: 'system',
-                    content: 'Tu es un relecteur juridique rigoureux. Tu relis un contrat déjà rédigé pour corriger uniquement la grammaire, l\'orthographe et la cohérence interne (numérotation des articles, termes utilisés pour désigner chaque partie, dates, renvois internes) — jamais le fond ni les clauses elles-mêmes, et sans jamais introduire de tableau, de grille ou de lignes de signature manuscrite dans l\'article de signatures (une formule de clôture en texte uniquement). Si le texte est déjà correct et cohérent, renvoie-le strictement à l\'identique — n\'ajoute et ne corrige notamment jamais un numéro de loi précis qui ne figurait pas déjà dans le texte d\'origine, même pour "compléter" une référence vague au droit béninois. Tu réponds UNIQUEMENT avec le texte intégral, en TEXTE BRUT, sans aucun commentaire en dehors du contrat lui-même, sans aucune syntaxe Markdown (pas de #, **, *, `, tableaux avec des |), et sans écrire de texte entre crochets doubles comme "[[PARTIE_A_NOM]]".',
+                    content: 'Tu es un relecteur juridique rigoureux. Tu relis un contrat déjà rédigé pour corriger uniquement la grammaire, l\'orthographe et la cohérence interne (numérotation des articles, termes utilisés pour désigner chaque partie, dates, renvois internes) — jamais le fond ni les clauses elles-mêmes, et sans jamais introduire de tableau, de grille ou de lignes de signature manuscrite dans l\'article de signatures (une formule de clôture en texte uniquement). Si le texte est déjà correct et cohérent, renvoie-le strictement à l\'identique — n\'ajoute et ne corrige notamment jamais un numéro de loi précis qui ne figurait pas déjà dans le texte d\'origine, même pour "compléter" une référence vague au droit béninois. Si le texte contient un passage entre crochets doubles comme "[[PARTIE_A_NOM]]", c\'est une protection technique interne, pas une donnée manquante à relire ou corriger : recopie-le EXACTEMENT tel quel, caractère pour caractère, sans jamais le remplacer par un espace réservé lisible comme "[nom à compléter]" ni par quoi que ce soit d\'autre. Tu réponds UNIQUEMENT avec le texte intégral, en TEXTE BRUT, sans aucun commentaire en dehors du contrat lui-même, sans aucune syntaxe Markdown (pas de #, **, *, `, tableaux avec des |).',
                 },
                 {
                     role: 'user',
@@ -431,6 +448,10 @@ class AIService {
 
             if (finishReason === 'length') {
                 logger.warn(`finalCoherenceCheck: réponse tronquée (finish_reason=length) pour le type ${templateType}, version précédente conservée`);
+                return maskedContent;
+            }
+            if (reviewed && reviewed.trim() && !this.preservesAllMaskers(maskedContent, reviewed)) {
+                logger.warn(`finalCoherenceCheck: un marqueur de masquage a disparu de la réponse pour le type ${templateType} (probablement remplacé par un espace réservé par erreur), version précédente conservée`);
                 return maskedContent;
             }
             return (reviewed && reviewed.trim()) ? reviewed : maskedContent;
