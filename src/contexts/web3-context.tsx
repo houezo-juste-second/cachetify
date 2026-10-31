@@ -104,13 +104,21 @@ export function Web3Provider({ children }: { children: ReactNode }) {
     // sponsor: true routes this through Privy's native gas sponsorship ("App pays" mode,
     // configured in the Privy Dashboard) instead of a plain ethers signer.sendTransaction —
     // the wallet never needs to hold MATIC, Privy's own infrastructure covers the gas.
+    //
+    // uiOptions.showWalletUIs: false skips Privy's own transaction-confirmation modal (raw
+    // contract address + hex calldata, meaningless to a small, non-technical prestataire).
+    // This is the single call site every on-chain write in the app goes through (useContract.ts),
+    // so this one flag removes the modal everywhere it could appear. It's safe to drop here
+    // specifically because the user has already seen Cachetify's own contract summary and
+    // ticked its consent checkbox earlier in the flow — Privy's modal would only have repeated
+    // that confirmation in a form the user can't actually read, not added a new one.
     const { hash } = await privySendTransaction(
       {
         to,
         data,
         ...(value ? { value: BigInt(value) } : {}),
       },
-      { sponsor: true, address: eoaWallet.address }
+      { sponsor: true, address: eoaWallet.address, uiOptions: { showWalletUIs: false } }
     )
     return { hash }
   }, [eoaWallet, eoaAddress, privySendTransaction])
