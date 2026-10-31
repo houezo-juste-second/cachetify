@@ -59,14 +59,27 @@ describe('buildContractPrompt', () => {
 
     it("rappelle la limite légale de durée d'un CDD, avec sa source", () => {
         const prompt = aiService.buildContractPrompt('cdd', {}, {}, [], '');
-        expect(prompt).toContain('LIMITES LÉGALES À RESPECTER IMPÉRATIVEMENT');
+        expect(prompt).toContain('RÈGLES LÉGALES À RESPECTER IMPÉRATIVEMENT');
         expect(prompt).toContain('excéder 2 ans');
         expect(prompt).toContain('article 13');
     });
 
-    it("ne mentionne pas de limite légale pour un type qui n'en a pas", () => {
+    it("rappelle les mentions obligatoires d'un contrat freelance, avec leur source", () => {
         const prompt = aiService.buildContractPrompt('freelance', {}, {}, [], '');
-        expect(prompt).not.toContain('LIMITES LÉGALES À RESPECTER IMPÉRATIVEMENT');
+        expect(prompt).toContain('RÈGLES LÉGALES À RESPECTER IMPÉRATIVEMENT');
+        expect(prompt).toContain('à peine de nullité');
+        expect(prompt).toContain('Loi n°2007-21');
+        expect(prompt).toContain('article 5');
+    });
+
+    it("ne mentionne pas de règle légale pour un type qui n'en a pas", () => {
+        const prompt = aiService.buildContractPrompt('commercial', {}, {}, [], '');
+        expect(prompt).not.toContain('RÈGLES LÉGALES À RESPECTER IMPÉRATIVEMENT');
+    });
+
+    it("interdit d'inventer une citation de loi béninoise précise", () => {
+        const prompt = aiService.buildContractPrompt('commercial', {}, {}, [], '');
+        expect(prompt).toContain('SANS inventer de numéro de loi');
     });
 });
 

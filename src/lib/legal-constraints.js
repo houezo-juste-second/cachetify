@@ -50,6 +50,13 @@ const LEGAL_CONSTRAINTS = {
             checkedOn: "2026-10-30",
         },
     ],
+    freelance: [
+        {
+            rule: "Le contrat doit obligatoirement comporter, à peine de nullité : le nom et l'adresse du Prestataire ; la nature et les caractéristiques précises de la prestation ; les conditions d'exécution, notamment la date de livraison ou d'exécution ; le prix total à payer et les modalités de paiement.",
+            source: "Loi n°2007-21 du 16 octobre 2007 portant protection du consommateur en République du Bénin, article 5",
+            checkedOn: "2026-10-31",
+        },
+    ],
 };
 
 /**
@@ -66,7 +73,7 @@ function formatLegalConstraintsForPrompt(templateType) {
     if (!constraints || constraints.length === 0) return '';
 
     const lines = constraints.map((c) => `- ${c.rule} (${c.source})`).join('\n');
-    return `\nLIMITES LÉGALES À RESPECTER IMPÉRATIVEMENT (droit béninois) :\n${lines}\nSi une donnée fournie par une partie dépasse l'une de ces limites, rédige l'article concerné avec la valeur conforme à la loi plutôt qu'avec la valeur fournie, et signale ce changement juste après l'article, entre crochets, par exemple : [Remarque : la durée demandée dépassait la limite légale ; elle a été ramenée à cette limite.]\n`;
+    return `\nRÈGLES LÉGALES À RESPECTER IMPÉRATIVEMENT (droit béninois, vérifiées sur le texte officiel) :\n${lines}\nSi une donnée fournie par une partie dépasse une limite chiffrée ci-dessus, rédige l'article concerné avec la valeur conforme à la loi plutôt qu'avec la valeur fournie, et signale ce changement juste après l'article, entre crochets, par exemple : [Remarque : la durée demandée dépassait la limite légale ; elle a été ramenée à cette limite.] Si une mention exigée ci-dessus n'a pas été fournie par les parties, inclus-la quand même sous forme d'espace réservé explicite (ex. [adresse du Prestataire à compléter]) plutôt que de l'omettre.\n`;
 }
 
 module.exports = {
