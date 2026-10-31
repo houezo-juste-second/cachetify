@@ -8,6 +8,37 @@ import { useAuthStore } from "@/hooks/useAuth";
 import { syncPrivySession, privySessionMatchesStore } from "@/lib/utils/privySync";
 import { Button } from "../ui/button";
 
+// "A-t-on declenche une connexion depuis CE composant" doit survivre a un rechargement de
+// page : le fournisseur OAuth social de Privy (ex. Google) recharge la page a un moment du
+// parcours, ce qui reinitialise tout useState classique. Avec un simple useState, la
+// connexion aboutissait bien (AuthInitializer, monte globalement, resynchronise la session
+// backend independamment de ce flag), mais la redirection automatique vers /dashboard
+// ci-dessous ne se declenchait plus jamais : l'utilisateur atterrissait connecte sur la page
+// d'accueil, bouton "Acceder a mon espace" affiche, sans redirection (constate en pratique
+// avec la connexion Google). sessionStorage survit au rechargement (contrairement a
+// useState) et s'efface a la fermeture de l'onglet (contrairement a localStorage), donc un
+// visiteur deja connecte qui revient plus tard dans un nouvel onglet n'est pas concerne.
+const LOGIN_TRIGGERED_KEY = "cachetify:login-triggered";
+
+function readLoginTriggered(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    return sessionStorage.getItem(LOGIN_TRIGGERED_KEY) === "1";
+  } catch {
+    return false; // navigation privee / sessionStorage bloque : on retombe sur l'ancien comportement
+  }
+}
+
+function writeLoginTriggered(value: boolean) {
+  if (typeof window === "undefined") return;
+  try {
+    if (value) sessionStorage.setItem(LOGIN_TRIGGERED_KEY, "1");
+    else sessionStorage.removeItem(LOGIN_TRIGGERED_KEY);
+  } catch {
+    // idem — pas bloquant, juste pas de persistance au rechargement dans ce cas.
+  }
+}
+
 /**
  * "inline" : boutons côte à côte (en-têtes desktop) ; sous `sm`, seul le bouton principal
  * reste visible, les deux ouvrant de toute façon la même fenêtre de connexion Privy.
@@ -19,7 +50,7 @@ export function AuthAwareCta({ variant = "inline" }: { variant?: "inline" | "sta
   const { wallets } = useWallets();
   const { isAuthenticated, sessionVerified, privyLogin, user: storeUser } = useAuthStore();
   const router = useRouter();
-  const [loginTriggered, setLoginTriggered] = useState(false);
+  const [loginTriggered, setLoginTriggered] = useState(readLoginTriggered);
   const syncStarted = useRef(false);
   const syncAttempts = useRef(0);
   const [retryTick, setRetryTick] = useState(0);
@@ -43,6 +74,7 @@ export function AuthAwareCta({ variant = "inline" }: { variant?: "inline" | "sta
 
     const sessionMatches = privySessionMatchesStore(privyUser, storeUser?.email);
     if (isAuthenticated && sessionVerified && sessionMatches) {
+      writeLoginTriggered(false);
       router.push("/dashboard");
       return;
     }
@@ -51,7 +83,10 @@ export function AuthAwareCta({ variant = "inline" }: { variant?: "inline" | "sta
     syncStarted.current = true;
     syncAttempts.current += 1;
     // Echec reel : la page de connexion dediee sait reessayer et afficher un etat clair.
-    const fallBackToLogin = () => router.push("/login?callbackUrl=%2Fdashboard");
+    const fallBackToLogin = () => {
+      writeLoginTriggered(false);
+      router.push("/login?callbackUrl=%2Fdashboard");
+    };
 
     syncPrivySession({ user: privyUser, wallets, getAccessToken, privyLogin })
       .then((synced) => {
@@ -72,6 +107,7 @@ export function AuthAwareCta({ variant = "inline" }: { variant?: "inline" | "sta
   }, [loginTriggered, ready, authenticated, privyUser, storeUser, isAuthenticated, sessionVerified, wallets, getAccessToken, privyLogin, router, retryTick]);
 
   const handleAuth = () => {
+    writeLoginTriggered(true);
     setLoginTriggered(true);
     if (ready && !authenticated) {
       login();
