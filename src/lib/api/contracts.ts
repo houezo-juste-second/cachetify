@@ -68,10 +68,19 @@ export const contractsApi = {
      * Mark draft as deployed on chain. The backend independently verifies the transaction
      * hash on-chain and resolves the real contractId itself — it does not trust a
      * client-supplied contractId, so none is sent here.
+     *
+     * This route does two sequential RPC calls against the chain (getTransactionReceipt,
+     * then getContractDetails inside syncContract) before it can respond, which on a public
+     * testnet RPC regularly runs close to the client's default 30s timeout (seen in practice
+     * at 29938ms server-side, which doesn't even count network transit) — the client would
+     * then abort and show a false "timeout exceeded" failure while the backend, unaware the
+     * client gave up, finishes successfully a moment later (contract saved, email sent). A
+     * longer timeout on this one slow, RPC-bound call avoids that false negative without
+     * loosening the default for every other, fast endpoint.
      */
     async markDraftDeployed(id: string, data: { transactionHash: string }): Promise<{ contract: Contract }> {
         try {
-            const response = await apiClient.post(`/api/contracts/draft/${id}/deploy`, data);
+            const response = await apiClient.post(`/api/contracts/draft/${id}/deploy`, data, { timeout: 60000 });
             return response.data;
         } catch (error) {
             throw new Error(handleApiError(error));
