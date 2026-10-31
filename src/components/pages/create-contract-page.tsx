@@ -61,6 +61,20 @@ import { toSafeFileName } from "@/lib/utils/fileName";
 import { buildContractTitle } from "@/lib/utils/contractNaming";
 import { useAuthStore } from "@/hooks/useAuth";
 import { IdentityVerificationModal } from "@/components/kyc/identity-verification-modal";
+import { CDD_MAX_DURATION_YEARS } from "@/lib/legal-constraints";
+
+// Lecture best-effort d'une durée en texte libre ("12 mois", "2 ans", "3 ans et demi"...) pour
+// l'avertissement de durée maximale d'un CDD ci-dessous. Renvoie null quand le texte ne
+// correspond à aucun motif reconnu -- l'avertissement ne s'affiche alors simplement pas, il ne
+// bloque jamais la saisie (le champ reste du texte libre, relu par l'utilisateur).
+function parseDurationToMonths(text: string): number | null {
+  const normalized = text.trim().toLowerCase();
+  const yearMatch = normalized.match(/(\d+(?:[.,]\d+)?)\s*an/);
+  if (yearMatch) return parseFloat(yearMatch[1].replace(",", ".")) * 12;
+  const monthMatch = normalized.match(/(\d+(?:[.,]\d+)?)\s*mois/);
+  if (monthMatch) return parseFloat(monthMatch[1].replace(",", "."));
+  return null;
+}
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -136,7 +150,7 @@ export function CreateContractPage({ template }: CreateContractPageProps = {}) {
   const [showCreatorKycWarning, setShowCreatorKycWarning] = useState(false);
   const [showCreatorVerifyModal, setShowCreatorVerifyModal] = useState(false);
   const [isGenerating, setIsGenerating] = useState(false);
-  const [isSimplifying, setIsSimplifying] = useState(false);
+  const [isApplyingRecommendations, setIsApplyingRecommendations] = useState(false);
   const [isValidating, setIsValidating] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [readyToDeployDraft, setReadyToDeployDraft] = useState<{ id: string; ipfsHash: string; metadata: any; signatories: any[] } | null>(null);
@@ -299,16 +313,36 @@ export function CreateContractPage({ template }: CreateContractPageProps = {}) {
   const jurisdictionCities = JURISDICTION_CITIES[formData.details.country] || [];
   const isKnownJurisdictionCity = jurisdictionCities.includes(formData.details.city);
 
+  // Avertissement non bloquant : un CDD béninois ne peut légalement excéder
+  // CDD_MAX_DURATION_YEARS (Code du travail, art. 13 -- voir src/lib/legal-constraints.js).
+  // L'IA de rédaction en est aussi informée (buildContractPrompt) et corrige la valeur dans le
+  // texte généré, mais ce champ reste du texte libre : ce simple rappel évite à l'utilisateur
+  // d'être surpris par cette correction au moment de relire le contrat.
+  const cddDurationMonths = selectedTemplate === "cdd" ? parseDurationToMonths(formData.details.duration) : null;
+  const cddDurationExceedsLimit = cddDurationMonths !== null && cddDurationMonths > CDD_MAX_DURATION_YEARS * 12;
+
   // ─── UI Templates ───────────────────────────────────────────────────────────
 
+  // cdi, cdd et location sont volontairement commentés ci-dessous (code conservé, pas
+  // supprimé) : ce sont des relations employeur/salarié ou bailleur/locataire, hors du cœur de
+  // cible du mémoire -- un petit prestataire et ses clients (voir chapitre 1/2, choix de
+  // cadrage). Le reste du code continue de les prendre en charge normalement
+  // (TEMPLATE_SECTIONS côté IA dans ai.js, détection de type à l'import PDF, contrats déjà
+  // créés avec l'un de ces types) : seule cette liste de sélection à la création est
+  // concernée. Pour réactiver un type, décommenter sa ligne ci-dessous.
   const contractTemplatesUI = [
     { id: "pdf_upload", name: "Importer PDF", icon: FileSignature, description: "Uploader un contrat existant" },
-    ...CONTRACT_TEMPLATES.filter((t) => t.id !== "custom").map((t) => ({
-      id: t.id,
-      name: t.name,
-      icon: TEMPLATE_ICONS[t.id] ?? FileText,
-      description: t.description,
-    })),
+    // { id: "cdi", name: "CDI", icon: TEMPLATE_ICONS["cdi"] ?? FileText, description: "Contrat de travail à durée indéterminée" },
+    // { id: "cdd", name: "CDD", icon: TEMPLATE_ICONS["cdd"] ?? FileText, description: "Contrat de travail à durée déterminée" },
+    ...CONTRACT_TEMPLATES
+      .filter((t) => !["custom", "cdi", "cdd", "location"].includes(t.id))
+      .map((t) => ({
+        id: t.id,
+        name: t.name,
+        icon: TEMPLATE_ICONS[t.id] ?? FileText,
+        description: t.description,
+      })),
+    // { id: "location", name: "Location", icon: TEMPLATE_ICONS["location"] ?? FileText, description: "Bail de location immobilière" },
     { id: "custom", name: "Personnalisé", icon: FileText, description: "Créer un contrat sur mesure" },
   ];
 
@@ -472,17 +506,31 @@ export function CreateContractPage({ template }: CreateContractPageProps = {}) {
     }
   };
 
-  const handleSimplify = async () => {
-    if (!contractText) return;
-    setIsSimplifying(true);
+  // Affiché uniquement après un audit qui a relevé au moins un problème (aiValidationResult)
+  // — reprend ces points et les applique au texte, puis le relit pour la grammaire/cohérence,
+  // avant de remplacer entièrement le contrat affiché. L'ancien bouton "Simplifier le
+  // langage" envoyait tout le contrat, données personnelles réelles comprises, à l'IA sans
+  // aucun masquage ; ce nouveau chemin masque les coordonnées des parties comme le fait déjà
+  // handleValidateCompliance.
+  const handleApplyRecommendations = async () => {
+    if (!contractText || !aiValidationResult) return;
+    setIsApplyingRecommendations(true);
     try {
-      const response = await aiApi.improveClause({ clause: contractText, context: "Simplifier le langage juridique pour le rendre compréhensible par un non-juriste, sans en changer le sens légal." });
-      setContractText(response.improved);
+      const response = await aiApi.applyAuditRecommendations({
+        contractText,
+        issues: aiValidationResult.issues,
+        suggestions: aiValidationResult.suggestions,
+        partyAData: formData.partyA,
+        partyBData: formData.partyB,
+      });
+      setContractText(response.contract);
+      setAiValidationResult(null);
+      setAcknowledgeIssues(false);
       setHasValidated(false); // Content changed — the previous compliance check no longer covers it.
     } catch {
-      setError("Impossible de simplifier le contrat. Réessayez.");
+      setError("Impossible d'appliquer les recommandations. Réessayez.");
     } finally {
-      setIsSimplifying(false);
+      setIsApplyingRecommendations(false);
     }
   };
 
@@ -1318,6 +1366,16 @@ export function CreateContractPage({ template }: CreateContractPageProps = {}) {
                         <Input placeholder="Ex: 12 mois, Indéterminée..." className="bg-background"
                           value={formData.details.duration}
                           onChange={(e) => updateFormData("details", "duration", e.target.value)} />
+                        {cddDurationExceedsLimit && (
+                          <div className="mt-2 p-3 rounded-lg border border-amber-500/30 bg-amber-500/5 flex items-start gap-2">
+                            <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                            <p className="text-[11px] text-muted-foreground">
+                              Un CDD ne peut légalement excéder {CDD_MAX_DURATION_YEARS} ans au Bénin (Code du
+                              travail, article 13) — l'IA ajustera cette durée dans le contrat généré, mais
+                              vérifiez ce champ avant de continuer.
+                            </p>
+                          </div>
+                        )}
                       </FieldGroup>
                       
                       <FieldGroup label="Montant total ou Rémunération">
@@ -1554,7 +1612,11 @@ export function CreateContractPage({ template }: CreateContractPageProps = {}) {
                   </Button>
                 </Card>
               ) : (
-                <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                /* items-start : sans ça, la grille étire par défaut les deux colonnes à la
+                   hauteur de la plus grande (align-items: stretch), donc un rapport d'audit
+                   long dans le panneau de droite laissait un vide visible sous le bouton
+                   "Suivant" à gauche. Chaque colonne garde maintenant sa propre hauteur. */
+                <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
                   {/* Preview */}
                   <Card className="lg:col-span-2 p-8 shadow-xl">
                     <div className="mb-6 flex items-center justify-between flex-wrap gap-3">
@@ -1622,24 +1684,11 @@ export function CreateContractPage({ template }: CreateContractPageProps = {}) {
                     </div>
                   </Card>
 
-                  {/* Edit Panel */}
-                  <div className="space-y-6">
-                    <Card className="p-6">
-                      <h3 className="mb-4 font-bold flex items-center gap-2">
-                        <Brain className="w-5 h-5 text-[#9C27B0]" />
-                        Actions IA
-                      </h3>
-                      <div className="space-y-3">
-                        <Button variant="outline" className="w-full justify-start text-sm hover:bg-[#9C27B0]/5 border-[#9C27B0]/30"
-                          onClick={handleSimplify} disabled={isSimplifying}>
-                          {isSimplifying
-                            ? <Loader2 className="w-4 h-4 mr-3 animate-spin" />
-                            : <Brain className="w-4 h-4 mr-3 text-[#9C27B0]" />}
-                          {isSimplifying ? "Simplification..." : "Simplifier le langage"}
-                        </Button>
-                      </div>
-                    </Card>
-
+                  {/* Edit Panel — sticky et avec son propre scroll, indépendant de la colonne
+                      de gauche (voir le commentaire sur items-start ci-dessus) : un rapport
+                      d'audit long défile dans ce panneau sans jamais pousser le reste de la
+                      page, et sans que la colonne de gauche n'ait à s'étirer pour suivre. */}
+                  <div className="space-y-6 lg:sticky lg:top-8 lg:self-start lg:max-h-[calc(100vh-4rem)] lg:overflow-y-auto lg:pr-1">
                     {/* Vérification de conformité — étape obligatoire avant l'étape 4 */}
                     <Card ref={complianceCardRef} className={`p-6 border-2 ${!hasValidated ? "border-[#2196F3] bg-[#2196F3]/5" : "border-[#2196F3]/20"}`}>
                       <div className="flex items-center justify-between mb-3">
@@ -1693,6 +1742,15 @@ export function CreateContractPage({ template }: CreateContractPageProps = {}) {
                                 ))}
                               </ul>
                             </div>
+                          )}
+                          {aiValidationResult.issues.length > 0 && (
+                            <Button className="w-full justify-center text-sm bg-[#9C27B0] text-white hover:bg-[#8E24AA] mt-3"
+                              onClick={handleApplyRecommendations} disabled={isApplyingRecommendations}>
+                              {isApplyingRecommendations
+                                ? <Loader2 className="w-4 h-4 mr-3 animate-spin" />
+                                : <Brain className="w-4 h-4 mr-3" />}
+                              {isApplyingRecommendations ? "Correction en cours..." : "Corriger automatiquement"}
+                            </Button>
                           )}
                           {aiValidationResult.issues.length > 0 && (
                             <div className="mt-3 pt-3 border-t border-[#2196F3]/20 flex items-start gap-2 cursor-pointer" onClick={() => setAcknowledgeIssues(!acknowledgeIssues)}>
