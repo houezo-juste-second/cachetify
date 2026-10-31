@@ -276,24 +276,26 @@ export function ContractDetailsPage({ id, created }: ContractDetailsPageProps) {
       setError("Ce contrat n'est pas encore déployé sur la blockchain — impossible de signer.")
       return
     }
-    try {
-      await signContract(String(contract.contractId))
-      // The transaction succeeding on-chain doesn't mean the DB cache already reflects it —
-      // that only happens once the background event listener's next poll catches it (every
-      // ~15s in healthy conditions, and not at all if that listener is stalled or the RPC is
-      // unreachable). Rather than just re-reading whatever's currently cached, force an
-      // immediate re-sync of this specific contract from chain so the signature that really
-      // did just happen is reflected right away instead of looking like it silently failed.
-      await contractsApi.syncContract(contract.contractId).catch((err) => {
-        console.warn('Immediate post-signature sync failed, falling back to cache:', err)
-      })
-      // Silent: the KYC modal is still open showing its "signé avec succès" screen — a
-      // full-page reload here would tear that down and, since nothing else closes the
-      // modal, bring it back freshly reset (looking like it reopened to sign again).
-      await fetchDetails({ silent: true })
-    } catch (err) {
-      // Error is handled by useContract and displayed if needed
-    }
+    // signContract() already surfaces its own toast + `error` state on failure (see
+    // useContract.ts) and throws — that throw must reach the modal's onConfirm() (this
+    // function, passed as onConfirm to KycSignatureModal) so a failed or rejected
+    // transaction does NOT show "signé avec succès". Swallowing it here used to do exactly
+    // that: a failed signature still flipped the modal to its success screen, and the page
+    // then never updated because nothing had actually changed on-chain to sync.
+    await signContract(String(contract.contractId))
+    // The transaction succeeding on-chain doesn't mean the DB cache already reflects it —
+    // that only happens once the background event listener's next poll catches it (every
+    // ~15s in healthy conditions, and not at all if that listener is stalled or the RPC is
+    // unreachable). Rather than just re-reading whatever's currently cached, force an
+    // immediate re-sync of this specific contract from chain so the signature that really
+    // did just happen is reflected right away instead of looking like it silently failed.
+    await contractsApi.syncContract(contract.contractId).catch((err) => {
+      console.warn('Immediate post-signature sync failed, falling back to cache:', err)
+    })
+    // Silent: the KYC modal is still open showing its "signé avec succès" screen — a
+    // full-page reload here would tear that down and, since nothing else closes the
+    // modal, bring it back freshly reset (looking like it reopened to sign again).
+    await fetchDetails({ silent: true })
   }
 
   const handleDeployDraft = async () => {
@@ -625,16 +627,9 @@ export function ContractDetailsPage({ id, created }: ContractDetailsPageProps) {
                   Voir le contrat
                 </a>
               </Button>
-              {canSign && (
-                <Button
-                  className="bg-primary text-primary-foreground hover:bg-primary/90 gap-2 px-6"
-                  onClick={handleOpenSign}
-                  disabled={isSigning}
-                >
-                  {isSigning ? <Loader2 className="w-4 h-4 animate-spin" /> : <Shield className="w-4 h-4" />}
-                  Signer le contrat
-                </Button>
-              )}
+              {/* L'action de signature vit uniquement dans SignaturePanel (colonne latérale,
+                  plus bas) : un second bouton "Signer le contrat" existait ici, avec le même
+                  handler, en double de celui-là. */}
               {contract.status === 'READY_TO_DEPLOY' && isCreator && (
                  <Button
                  className="bg-[#FFC107] text-[#212121] hover:bg-[#FFB300] gap-2 px-6 font-bold"

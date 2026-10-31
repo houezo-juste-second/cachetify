@@ -9,13 +9,9 @@ import {
 } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
-import { Badge } from "@/components/ui/badge"
 import {
   ShieldCheck,
-  UserCheck,
-  FileCheck2,
   PenLine,
-  ChevronRight,
   ChevronDown,
   AlertTriangle,
   Loader2,
@@ -62,39 +58,6 @@ interface KycSignatureModalProps {
   downloadUrl?: string
 }
 
-const STEPS = [
-  {
-    id: "identity",
-    icon: UserCheck,
-    title: "Confirmation d'identité",
-    description:
-      "Confirmez que vous êtes bien la personne autorisée à signer ce contrat, via le compte et le portefeuille numérique déjà connectés à cette session. Il ne s'agit pas d'une vérification d'identité par pièce officielle.",
-    color: "text-blue-500",
-    bg: "bg-blue-500/10",
-    border: "border-blue-500/20",
-  },
-  {
-    id: "review",
-    icon: FileCheck2,
-    title: "Relecture du document",
-    description:
-      "Assurez-vous d'avoir lu et compris l'intégralité du contrat avant de signer. Une signature numérique a la même valeur juridique qu'une signature manuscrite.",
-    color: "text-amber-500",
-    bg: "bg-amber-500/10",
-    border: "border-amber-500/20",
-  },
-  {
-    id: "sign",
-    icon: PenLine,
-    title: "Signature électronique",
-    description:
-      "En cliquant sur « Signer », vous apposez votre signature électronique. Cette action déclenchera une transaction immuable sur la blockchain.",
-    color: "text-emerald-500",
-    bg: "bg-emerald-500/10",
-    border: "border-emerald-500/20",
-  },
-]
-
 export function KycSignatureModal({
   open,
   onClose,
@@ -114,7 +77,6 @@ export function KycSignatureModal({
   partyNames,
   downloadUrl,
 }: KycSignatureModalProps) {
-  const [currentStep, setCurrentStep] = useState(0)
   const [agreed, setAgreed] = useState(false)
   const [signing, setSigning] = useState(false)
   const [done, setDone] = useState(false)
@@ -143,8 +105,6 @@ export function KycSignatureModal({
       .finally(() => setCheckingFileHash(false));
   }, [open, isImportedPdf, ipfsUrl]);
 
-  const step = STEPS[currentStep]
-  const isLastStep = currentStep === STEPS.length - 1
   // A warning that doesn't actually stop the signature isn't a safeguard — if the displayed
   // text doesn't match the hash the platform itself certified, signing it is blocked
   // outright rather than left to a checkbox the user might click past without reading.
@@ -162,26 +122,21 @@ export function KycSignatureModal({
     if (hasHashMismatch) setShowHashDetails(true)
   }, [hasHashMismatch])
 
-  const handleNext = async () => {
-    if (isLastStep) {
-      if (!agreed || hasHashMismatch) return
-      try {
-        setSigning(true)
-        await onConfirm()
-        setDone(true)
-      } catch {
-        // error handled upstream
-      } finally {
-        setSigning(false)
-      }
-    } else {
-      setCurrentStep((s) => s + 1)
+  const handleSubmit = async () => {
+    if (!agreed || hasHashMismatch) return
+    try {
+      setSigning(true)
+      await onConfirm()
+      setDone(true)
+    } catch {
+      // error handled upstream
+    } finally {
+      setSigning(false)
     }
   }
 
   const handleClose = () => {
     // Reset state on close
-    setCurrentStep(0)
     setAgreed(false)
     setSigning(false)
     setDone(false)
@@ -202,7 +157,7 @@ export function KycSignatureModal({
                 Signature sécurisée
               </DialogTitle>
               <DialogDescription className="text-xs text-muted-foreground mt-0.5">
-                Processus de vérification en {STEPS.length} étapes
+                Vérifiez les informations ci-dessous et confirmez votre signature.
               </DialogDescription>
             </div>
           </div>
@@ -222,24 +177,8 @@ export function KycSignatureModal({
           </div>
         </div>
 
-        {/* Step progress */}
-        <div className="flex gap-1.5 px-8 py-4 bg-muted/30">
-          {STEPS.map((s, i) => (
-            <div
-              key={s.id}
-              className={`h-1 flex-1 rounded-full transition-all duration-500 ${
-                i < currentStep
-                  ? "bg-primary"
-                  : i === currentStep
-                  ? "bg-primary/50"
-                  : "bg-muted"
-              }`}
-            />
-          ))}
-        </div>
-
         {/* Body */}
-        <div className="px-8 pb-8 pt-2">
+        <div className="px-8 pb-8 pt-6">
           {done ? (
             // Success state
             <div className="text-center py-6">
@@ -300,110 +239,105 @@ export function KycSignatureModal({
             </div>
           ) : (
             <>
-              {/* Current step card */}
-              <div
-                className={`rounded-xl border ${step.border} ${step.bg} p-5 mb-5 transition-all duration-300`}
-              >
+              {/* Explication unique (fusion des anciennes étapes identité + signature) */}
+              <div className="rounded-xl border border-primary/20 bg-primary/5 p-5 mb-5">
                 <div className="flex items-start gap-4">
-                  <div className={`w-10 h-10 rounded-full bg-background/70 flex items-center justify-center shrink-0 ${step.color}`}>
-                    <step.icon className="w-5 h-5" />
+                  <div className="w-10 h-10 rounded-full bg-background/70 flex items-center justify-center shrink-0 text-primary">
+                    <PenLine className="w-5 h-5" />
                   </div>
-                  <div>
-                    <div className="flex items-center gap-2 mb-1">
-                      <h3 className="font-bold text-sm">{step.title}</h3>
-                      <Badge variant="outline" className="text-[10px] font-mono px-1.5 py-0">
-                        {currentStep + 1}/{STEPS.length}
-                      </Badge>
-                    </div>
-                    <p className="text-xs text-muted-foreground leading-relaxed">
-                      {step.description}
-                    </p>
-                  </div>
+                  <p className="text-xs text-muted-foreground leading-relaxed">
+                    En cliquant sur « Signer », vous confirmez être la personne autorisée à
+                    signer ce contrat via le compte et le portefeuille déjà connectés à cette
+                    session (il ne s'agit pas d'une vérification d'identité par pièce
+                    officielle), et vous apposez votre signature électronique. Cette action
+                    déclenche une transaction immuable sur la blockchain.
+                  </p>
                 </div>
               </div>
 
-              {/* Legal warning on review step */}
-              {currentStep === 1 && (
-                <>
-                  <div className="flex flex-col gap-2 p-3 rounded-lg bg-muted/40 border border-border/50 mb-3">
-                    <button
-                      type="button"
-                      onClick={() => setShowHashDetails((v) => !v)}
-                      className="flex items-center justify-between gap-2 w-full text-left"
-                    >
-                      <span className="flex items-center gap-2">
-                        <ShieldCheck className={`w-4 h-4 ${hasHashMismatch ? "text-destructive" : "text-emerald-500"}`} />
-                        <span className="text-xs font-bold">Vérification de l'intégrité</span>
-                        {!hasHashMismatch && (
-                          <span className="text-[10px] text-emerald-600 font-medium">✓ Conforme</span>
-                        )}
-                      </span>
-                      <span className="flex items-center gap-1 text-[10px] text-muted-foreground shrink-0">
-                        Détails techniques
-                        <ChevronDown className={`w-3.5 h-3.5 transition-transform ${showHashDetails ? "rotate-180" : ""}`} />
-                      </span>
-                    </button>
-
-                    {hasHashMismatch && (
-                      <p className="text-[10px] text-destructive font-bold">
-                        ⚠ {isImportedPdf
-                          ? "Le fichier actuellement servi diffère de celui certifié à l'import"
-                          : "Le texte affiché diffère de la version originale certifiée"} — la signature est bloquée tant que cet écart n'est pas résolu.
-                      </p>
-                    )}
-
-                    {showHashDetails && (
-                      isImportedPdf ? (
-                        <div className="text-[10px] font-mono break-all space-y-1 pt-1 border-t border-border/40">
-                          <p className={hasHashMismatch ? "text-destructive font-bold" : "text-emerald-500 font-bold"}>
-                            {hasHashMismatch ? "Le fichier servi ne correspond plus à l'empreinte certifiée" : "Intégrité du fichier PDF garantie par empreinte SHA-256 et IPFS"}
-                          </p>
-                          <p><span className="text-muted-foreground">Fichier resservi depuis IPFS :</span> {checkingFileHash ? "Calcul en cours..." : (calculatedFileHash ?? "Non vérifiable (réseau/gateway indisponible)")}</p>
-                          <p><span className="text-muted-foreground">Empreinte SHA-256 certifiée :</span> {originalHash || "N/A"}</p>
-                          <p><span className="text-muted-foreground">Identifiant IPFS (CID) :</span> {ipfsCid || "N/A"}</p>
-                        </div>
-                      ) : (
-                        <div className="text-[10px] font-mono break-all space-y-1 pt-1 border-t border-border/40">
-                          <p><span className="text-muted-foreground">Texte affiché :</span> <span className={calculatedHash === originalHash ? "text-emerald-500" : "text-amber-500"}>{calculatedHash || "Calcul en cours..."}</span></p>
-                          <p><span className="text-muted-foreground">Original (IPFS) :</span> {originalHash || "N/A"}</p>
-                        </div>
-                      )
-                    )}
-                  </div>
-
-                  <div className="flex gap-3 p-3 rounded-lg bg-amber-500/5 border border-amber-500/20 mb-4">
-                    <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
-                    <p className="text-[11px] text-muted-foreground leading-relaxed">
-                      <span className="text-amber-600 font-semibold">Attention :</span> Toute
-                      signature est définitive et ne peut être annulée qu'avec l'accord de
-                      toutes les parties impliquées.
-                    </p>
-                  </div>
-                </>
-              )}
-
-              {/* Agreement checkbox on last step */}
-              {isLastStep && (
-                <div
-                  className={`flex items-start gap-3 p-4 rounded-lg border cursor-pointer transition-all mb-5 ${
-                    agreed
-                      ? "bg-emerald-500/5 border-emerald-500/30"
-                      : "bg-muted/40 border-border/50"
-                  }`}
-                  onClick={() => setAgreed((v) => !v)}
+              {/* Vérification d'intégrité */}
+              <div className="flex flex-col gap-2 p-3 rounded-lg bg-muted/40 border border-border/50 mb-3">
+                <button
+                  type="button"
+                  onClick={() => setShowHashDetails((v) => !v)}
+                  className="flex items-center justify-between gap-2 w-full text-left"
                 >
+                  <span className="flex items-center gap-2">
+                    <ShieldCheck className={`w-4 h-4 ${hasHashMismatch ? "text-destructive" : "text-emerald-500"}`} />
+                    <span className="text-xs font-bold">Vérification de l'intégrité</span>
+                    {!hasHashMismatch && (
+                      <span className="text-[10px] text-emerald-600 font-medium">✓ Conforme</span>
+                    )}
+                  </span>
+                  <span className="flex items-center gap-1 text-[10px] text-muted-foreground shrink-0">
+                    Détails techniques
+                    <ChevronDown className={`w-3.5 h-3.5 transition-transform ${showHashDetails ? "rotate-180" : ""}`} />
+                  </span>
+                </button>
+
+                {hasHashMismatch && (
+                  <p className="text-[10px] text-destructive font-bold">
+                    ⚠ {isImportedPdf
+                      ? "Le fichier actuellement servi diffère de celui certifié à l'import"
+                      : "Le texte affiché diffère de la version originale certifiée"} — la signature est bloquée tant que cet écart n'est pas résolu.
+                  </p>
+                )}
+
+                {showHashDetails && (
+                  isImportedPdf ? (
+                    <div className="text-[10px] font-mono break-all space-y-1 pt-1 border-t border-border/40">
+                      <p className={hasHashMismatch ? "text-destructive font-bold" : "text-emerald-500 font-bold"}>
+                        {hasHashMismatch ? "Le fichier servi ne correspond plus à l'empreinte certifiée" : "Intégrité du fichier PDF garantie par empreinte SHA-256 et IPFS"}
+                      </p>
+                      <p><span className="text-muted-foreground">Fichier resservi depuis IPFS :</span> {checkingFileHash ? "Calcul en cours..." : (calculatedFileHash ?? "Non vérifiable (réseau/gateway indisponible)")}</p>
+                      <p><span className="text-muted-foreground">Empreinte SHA-256 certifiée :</span> {originalHash || "N/A"}</p>
+                      <p><span className="text-muted-foreground">Identifiant IPFS (CID) :</span> {ipfsCid || "N/A"}</p>
+                    </div>
+                  ) : (
+                    <div className="text-[10px] font-mono break-all space-y-1 pt-1 border-t border-border/40">
+                      <p><span className="text-muted-foreground">Texte affiché :</span> <span className={calculatedHash === originalHash ? "text-emerald-500" : "text-amber-500"}>{calculatedHash || "Calcul en cours..."}</span></p>
+                      <p><span className="text-muted-foreground">Original (IPFS) :</span> {originalHash || "N/A"}</p>
+                    </div>
+                  )
+                )}
+              </div>
+
+              <div className="flex gap-3 p-3 rounded-lg bg-amber-500/5 border border-amber-500/20 mb-4">
+                <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
+                <p className="text-[11px] text-muted-foreground leading-relaxed">
+                  <span className="text-amber-600 font-semibold">Attention :</span> Toute
+                  signature est définitive et ne peut être annulée qu'avec l'accord de
+                  toutes les parties impliquées.
+                </p>
+              </div>
+
+              {/* Case de consentement */}
+              <div
+                className={`flex items-start gap-3 p-4 rounded-lg border cursor-pointer transition-all mb-5 ${
+                  agreed
+                    ? "bg-emerald-500/5 border-emerald-500/30"
+                    : "bg-muted/40 border-border/50"
+                }`}
+                onClick={() => setAgreed((v) => !v)}
+              >
+                {/* Le Checkbox (Radix) a son propre gestionnaire de clic ; sans stopPropagation
+                    ici, cliquer dessus le ferait basculer une fois via onCheckedChange PUIS une
+                    seconde fois via le onClick de cette div au moment où l'événement y remonte
+                    — annulant visuellement le clic. Le reste de la ligne (texte compris) ne
+                    passe que par le onClick de la div, donc un seul basculement. */}
+                <span onClick={(e) => e.stopPropagation()}>
                   <Checkbox
                     id="kyc-agree"
                     checked={agreed}
                     onCheckedChange={(v) => setAgreed(Boolean(v))}
                     className="mt-0.5"
                   />
-                  <label htmlFor="kyc-agree" className="text-xs cursor-pointer leading-relaxed">
-                    Je confirme avoir lu et compris le contrat dans son intégralité. Je
-                    consens à apposer {signatureLegalBasisClause(country, customLegalBasis)}.
-                  </label>
-                </div>
-              )}
+                </span>
+                <label htmlFor="kyc-agree" className="text-xs cursor-pointer leading-relaxed">
+                  Je confirme avoir lu et compris le contrat dans son intégralité. Je
+                  consens à apposer {signatureLegalBasisClause(country, customLegalBasis)}.
+                </label>
+              </div>
 
               {/* Actions */}
               <div className="flex gap-3">
@@ -417,23 +351,18 @@ export function KycSignatureModal({
                 </Button>
                 <Button
                   className="flex-1 gap-2"
-                  onClick={handleNext}
-                  disabled={(isLastStep && (!agreed || hasHashMismatch)) || signing}
+                  onClick={handleSubmit}
+                  disabled={!agreed || hasHashMismatch || signing}
                 >
                   {signing ? (
                     <>
                       <Loader2 className="w-4 h-4 animate-spin" />
                       Signature en cours...
                     </>
-                  ) : isLastStep ? (
+                  ) : (
                     <>
                       <PenLine className="w-4 h-4" />
                       Signer le contrat
-                    </>
-                  ) : (
-                    <>
-                      Continuer
-                      <ChevronRight className="w-4 h-4" />
                     </>
                   )}
                 </Button>
