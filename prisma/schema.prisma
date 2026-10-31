@@ -165,6 +165,11 @@ model ContractSignatory {
   role            Int     @default(1)
   walletAddress   String? @map("wallet_address")
   isRegistered    Boolean @default(false) @map("is_registered")
+  // Image PNG (data URL) de la signature manuscrite dessinée à l'écran, capturée au moment
+  // de signer (ou de déployer, pour un créateur qui est aussi signataire) — purement
+  // visuelle, affichée sur le certificat à la place du nom du signataire ; la preuve réelle
+  // reste la transaction blockchain, inchangée.
+  signatureImage  String? @map("signature_image") @db.Text
 
   contract ContractCache @relation(fields: [contractCacheId], references: [id], onDelete: Cascade)
 

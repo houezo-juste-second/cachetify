@@ -37,6 +37,10 @@ export interface ContractSignatory {
     role: number;
     walletAddress: string | null;
     isRegistered: boolean;
+    /** Image (PNG, data URL) de la signature manuscrite dessinée à l'écran — purement
+     *  visuelle, voir signature-capture.tsx ; la preuve réelle reste la transaction
+     *  blockchain, inchangée. */
+    signatureImage?: string | null;
 }
 
 export const contractsApi = {
@@ -186,6 +190,20 @@ export const contractsApi = {
     async resendSignatureRequest(id: string, signatoryId: string): Promise<{ message: string }> {
         try {
             const response = await apiClient.post(`/api/contracts/${id}/resend-signature`, { signatoryId });
+            return response.data;
+        } catch (error) {
+            throw new Error(handleApiError(error));
+        }
+    },
+
+    /**
+     * Enregistre l'image de la signature manuscrite dessinée à l'écran pour l'utilisateur
+     * authentifié (toujours sa propre ligne de signataire) — appelée après la transaction
+     * blockchain, jamais à sa place.
+     */
+    async saveSignatureImage(id: string, signatureImage: string): Promise<{ message: string }> {
+        try {
+            const response = await apiClient.post(`/api/contracts/${id}/signature-image`, { signatureImage });
             return response.data;
         } catch (error) {
             throw new Error(handleApiError(error));

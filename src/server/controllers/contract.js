@@ -270,6 +270,46 @@ async function resendSignatureRequest(user, id, body) {
     return { message: 'Email de relance envoyé avec succès' };
 }
 
+// ~200 Ko, généreux pour un PNG de trait simple (dessiné via signature_pad côté client) —
+// large marge au-dessus d'une signature réaliste, assez strict pour écarter une charge
+// utile anormale.
+const MAX_SIGNATURE_IMAGE_BYTES = 200 * 1024;
+
+/**
+ * Enregistre l'image de la signature manuscrite dessinée à l'écran, pour le signataire
+ * correspondant à l'utilisateur authentifié lui-même (jamais un signatoryId arbitraire fourni
+ * par le client, qui permettrait sinon d'écraser la signature d'un autre). Appelée après la
+ * transaction blockchain (signature ou déploiement par un créateur qui est aussi signataire),
+ * jamais à sa place — purement visuelle sur le certificat, la preuve réelle reste cette
+ * transaction.
+ */
+async function saveSignatureImage(user, id, body) {
+    const { signatureImage } = body;
+    if (!signatureImage || typeof signatureImage !== 'string' || !signatureImage.startsWith('data:image/')) {
+        throw new BadRequestError('Image de signature invalide');
+    }
+    if (signatureImage.length > MAX_SIGNATURE_IMAGE_BYTES) {
+        throw new BadRequestError('Image de signature trop volumineuse');
+    }
+
+    const contract = isNaN(Number(id))
+        ? await prisma.contractCache.findUnique({ where: { id }, include: { signatories: true } })
+        : await prisma.contractCache.findUnique({ where: { contractId: parseInt(id) }, include: { signatories: true } });
+
+    if (!contract) throw new NotFoundError('Contrat introuvable');
+
+    const signatory = contract.signatories.find(s => s.email === user.email);
+    if (!signatory) throw new ForbiddenError("Vous n'êtes pas signataire de ce contrat");
+
+    await prisma.contractSignatory.update({
+        where: { id: signatory.id },
+        data: { signatureImage },
+    });
+
+    logger.info(`Signature image saved for signatory ${signatory.id} on contract ${contract.id}`);
+    return { message: 'Signature enregistrée' };
+}
+
 /**
  * A signatory (added by the creator at draft time, matched by email) had view access but
  * no way to discover the contract's existence: the dashboard and "Mes contrats" list both
@@ -480,7 +520,7 @@ async function getAdminContractsSummary() {
 
 module.exports = {
     hasContractAccess, toInitials,
-    saveDraft, getDraftDetails, markDraftDeployed, resendSignatureRequest,
+    saveDraft, getDraftDetails, markDraftDeployed, resendSignatureRequest, saveSignatureImage,
     getContractsSummary, getCachedContracts, syncContract, syncAllContracts,
     searchContracts, getContractDetails, storeCertificate, getPublicVerification,
     getAllContracts, getAdminContractsSummary,
