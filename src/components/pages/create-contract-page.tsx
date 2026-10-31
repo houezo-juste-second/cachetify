@@ -323,13 +323,15 @@ export function CreateContractPage({ template }: CreateContractPageProps = {}) {
 
   // ─── UI Templates ───────────────────────────────────────────────────────────
 
-  // cdi, cdd et location sont volontairement commentés ci-dessous (code conservé, pas
-  // supprimé) : ce sont des relations employeur/salarié ou bailleur/locataire, hors du cœur de
-  // cible du mémoire -- un petit prestataire et ses clients (voir chapitre 1/2, choix de
-  // cadrage). Le reste du code continue de les prendre en charge normalement
-  // (TEMPLATE_SECTIONS côté IA dans ai.js, détection de type à l'import PDF, contrats déjà
-  // créés avec l'un de ces types) : seule cette liste de sélection à la création est
-  // concernée. Pour réactiver un type, décommenter sa ligne ci-dessous.
+  // cdi, cdd, location et custom sont volontairement commentés ci-dessous (code conservé, pas
+  // supprimé) : les trois premiers sont des relations employeur/salarié ou bailleur/locataire,
+  // hors du cœur de cible du mémoire -- un petit prestataire et ses clients (voir chapitre
+  // 1/2, choix de cadrage) ; "Personnalisé" n'a pas de liste d'articles obligatoires propre
+  // (TEMPLATE_SECTIONS.custom est un squelette générique) et n'a donc pas sa place dans une
+  // démonstration centrée sur des types précis. Le reste du code continue de les prendre en
+  // charge normalement (TEMPLATE_SECTIONS côté IA dans ai.js, détection de type à l'import PDF,
+  // contrats déjà créés avec l'un de ces types) : seule cette liste de sélection à la création
+  // est concernée. Pour réactiver un type, décommenter sa ligne ci-dessous.
   const contractTemplatesUI = [
     { id: "pdf_upload", name: "Importer PDF", icon: FileSignature, description: "Uploader un contrat existant" },
     // { id: "cdi", name: "CDI", icon: TEMPLATE_ICONS["cdi"] ?? FileText, description: "Contrat de travail à durée indéterminée" },
@@ -343,7 +345,7 @@ export function CreateContractPage({ template }: CreateContractPageProps = {}) {
         description: t.description,
       })),
     // { id: "location", name: "Location", icon: TEMPLATE_ICONS["location"] ?? FileText, description: "Bail de location immobilière" },
-    { id: "custom", name: "Personnalisé", icon: FileText, description: "Créer un contrat sur mesure" },
+    // { id: "custom", name: "Personnalisé", icon: FileText, description: "Créer un contrat sur mesure" },
   ];
 
   const steps = [
