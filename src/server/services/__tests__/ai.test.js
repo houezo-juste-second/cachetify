@@ -49,6 +49,18 @@ describe('buildContractPrompt', () => {
         const prompt = aiService.buildContractPrompt('nda', {}, {}, [], '');
         expect(prompt).not.toContain('CLAUSES ADDITIONNELLES REQUISES');
     });
+
+    it("rappelle la limite légale de durée d'un CDD, avec sa source", () => {
+        const prompt = aiService.buildContractPrompt('cdd', {}, {}, [], '');
+        expect(prompt).toContain('LIMITES LÉGALES À RESPECTER IMPÉRATIVEMENT');
+        expect(prompt).toContain('excéder 2 ans');
+        expect(prompt).toContain('article 13');
+    });
+
+    it("ne mentionne pas de limite légale pour un type qui n'en a pas", () => {
+        const prompt = aiService.buildContractPrompt('freelance', {}, {}, [], '');
+        expect(prompt).not.toContain('LIMITES LÉGALES À RESPECTER IMPÉRATIVEMENT');
+    });
 });
 
 describe('extractClauseSuggestions', () => {
@@ -67,21 +79,6 @@ describe('extractClauseSuggestions', () => {
         const suggestions = aiService.extractClauseSuggestions(content);
         expect(suggestions).toHaveLength(5);
         expect(suggestions[0]).toBe('Article 1 - Objet');
-    });
-});
-
-describe('parseImprovement', () => {
-    it("sépare la clause améliorée de son explication", () => {
-        const result = "AMÉLIORATION: Le prestataire livre le rapport sous 5 jours ouvrés.\nEXPLICATION: Délai chiffré, plus vérifiable qu'un délai vague.";
-        const [improved, explanation] = aiService.parseImprovement(result);
-        expect(improved).toBe('Le prestataire livre le rapport sous 5 jours ouvrés.');
-        expect(explanation).toBe("Délai chiffré, plus vérifiable qu'un délai vague.");
-    });
-
-    it("renvoie le texte brut si le format attendu n'est pas respecté", () => {
-        const [improved, explanation] = aiService.parseImprovement('texte libre sans balises');
-        expect(improved).toBe('texte libre sans balises');
-        expect(explanation).toBe('');
     });
 });
 
@@ -177,6 +174,18 @@ describe('minimisation des données personnelles (besoin non fonctionnel Confide
         expect(sentContent).not.toContain('inconnu@ailleurs.com');
         expect(sentContent).toContain('[[COURRIEL_DETECTE_1]]');
     });
+
+    it("generateContract retire un marqueur halluciné par le modèle pour un champ non fourni (ex. adresse absente)", async () => {
+        // partyB n'a pas d'adresse : maskPartyData() ne crée donc aucune entrée pour
+        // PARTIE_B_ADRESSE, mais le modèle peut quand même en inventer un par mimétisme du
+        // motif [[PARTIE_A_NOM]] vu par ailleurs dans le prompt. unmaskText() ne peut pas le
+        // remplacer (il ne figure pas dans `entries`) ; stripStrayMaskMarkers() doit le retirer.
+        mockChatResponse('CONTRAT\n\nArticle 1 - Objet\n[[PARTIE_A_NOM]], domicilié à [[PARTIE_A_ADRESSE]], et [[PARTIE_B_NOM]], domicilié à [[PARTIE_B_ADRESSE]].');
+        const result = await aiService.generateContract('freelance', partyA, partyB, [], '');
+
+        expect(result.content).not.toContain('[[PARTIE_B_ADRESSE]]');
+        expect(result.content).toContain('Cotonou, Bénin'); // la vraie adresse de partyA, elle, reste substituée normalement
+    });
 });
 
 describe('validateContract (essai E2 : vérification de conformité)', () => {
@@ -251,5 +260,104 @@ describe("analyzeImportedContract (garde-fous anti-hallucination)", () => {
         const result = await aiService.analyzeImportedContract(sourceText);
         expect(result.parties).toEqual([]);
         expect(result.documentType).toEqual({ knownType: null, suggestedLabel: null });
+    });
+});
+
+describe('selfReviewAndCorrect + finalCoherenceCheck (relecture après rédaction)', () => {
+    const partyA = { name: 'Jean DOSSOU', email: 'jean.dossou@example.com' };
+    const partyB = { name: 'ACME SARL', email: 'contact@acme.bj' };
+
+    it("ne relance pas de passe de correction si l'audit interne ne relève aucun problème, mais relit quand même la cohérence", async () => {
+        mockChatResponse('CONTRAT\n\nArticle 1 - Objet\nTexte du premier jet.'); // rédaction
+        mockChatResponse('PROBLÈMES:\nSUGGESTIONS:\n'); // audit interne : rien à corriger
+        mockChatResponse('CONTRAT\n\nArticle 1 - Objet\nTexte du premier jet.'); // relecture finale : rien à changer
+
+        const result = await aiService.generateContract('freelance', partyA, partyB, [], '');
+
+        expect(mockCreate).toHaveBeenCalledTimes(3); // rédaction + audit + relecture finale, pas de 4e appel de correction
+        expect(result.content).toContain('Texte du premier jet.');
+    });
+
+    it("corrige automatiquement le contrat quand l'audit interne relève un problème, avant de le renvoyer", async () => {
+        mockChatResponse('CONTRAT\n\nArticle 1 - Objet\nPremier jet avec un défaut.'); // rédaction
+        mockChatResponse('PROBLÈMES:\n- Absence de clause de résiliation\nSUGGESTIONS:\n'); // audit interne
+        mockChatResponse('CONTRAT\n\nArticle 1 - Objet\nTexte corrigé avec clause de résiliation.'); // correction
+        mockChatResponse('CONTRAT\n\nArticle 1 - Objet\nTexte corrigé avec clause de résiliation.'); // relecture finale
+
+        const result = await aiService.generateContract('freelance', partyA, partyB, [], '');
+
+        expect(mockCreate).toHaveBeenCalledTimes(4);
+        expect(result.content).toContain('Texte corrigé avec clause de résiliation.');
+        expect(result.content).not.toContain('Premier jet avec un défaut.');
+    });
+
+    it("retombe sur le premier jet si la passe de correction automatique échoue", async () => {
+        mockChatResponse('CONTRAT\n\nArticle 1 - Objet\nPremier jet.'); // rédaction
+        mockChatResponse('PROBLÈMES:\n- Un problème\nSUGGESTIONS:\n'); // audit interne
+        mockCreate.mockRejectedValueOnce(new Error('Rate limit')); // correction : échoue
+        mockChatResponse('CONTRAT\n\nArticle 1 - Objet\nPremier jet.'); // relecture finale, sur le texte non corrigé
+
+        const result = await aiService.generateContract('freelance', partyA, partyB, [], '');
+
+        expect(result.content).toContain('Premier jet.');
+    });
+
+    it("applique la correction de grammaire/cohérence relevée par la relecture finale", async () => {
+        mockChatResponse('CONTRAT\n\nArticle 1 - Objet\nLe Prestataire fourni le livrable.'); // rédaction (faute d'accord)
+        mockChatResponse('PROBLÈMES:\nSUGGESTIONS:\n'); // audit interne : rien à corriger sur le fond
+        mockChatResponse('CONTRAT\n\nArticle 1 - Objet\nLe Prestataire fournit le livrable.'); // relecture finale : corrige la faute
+
+        const result = await aiService.generateContract('freelance', partyA, partyB, [], '');
+
+        expect(result.content).toContain('Le Prestataire fournit le livrable.');
+    });
+
+    it("retombe sur la version précédente si la relecture finale échoue", async () => {
+        mockChatResponse('CONTRAT\n\nArticle 1 - Objet\nTexte du premier jet.'); // rédaction
+        mockChatResponse('PROBLÈMES:\nSUGGESTIONS:\n'); // audit interne
+        mockCreate.mockRejectedValueOnce(new Error('Rate limit')); // relecture finale : échoue
+
+        const result = await aiService.generateContract('freelance', partyA, partyB, [], '');
+
+        expect(result.content).toContain('Texte du premier jet.');
+    });
+});
+
+describe('applyAuditRecommendations (bouton "Corriger automatiquement")', () => {
+    const partyA = { name: 'Jean DOSSOU', email: 'jean.dossou@example.com' };
+    const partyB = { name: 'ACME SARL', email: 'contact@acme.bj' };
+    const contractText = 'CONTRAT\n\nArticle 1 - Objet\nEntre Jean DOSSOU et ACME SARL, accord de prestation sans clause de résiliation.';
+
+    it("masque les coordonnées réelles des parties avant d'envoyer le contrat au modèle", async () => {
+        mockChatResponse('CONTRAT\n\nArticle 1 - Objet\n[[PARTIE_A_NOM]] et [[PARTIE_B_NOM]], avec clause de résiliation.'); // correction
+        mockChatResponse('CONTRAT\n\nArticle 1 - Objet\n[[PARTIE_A_NOM]] et [[PARTIE_B_NOM]], avec clause de résiliation.'); // relecture finale
+
+        await aiService.applyAuditRecommendations(
+            contractText,
+            ['Absence de clause de résiliation'],
+            [],
+            { partyAData: partyA, partyBData: partyB }
+        );
+
+        const sentToCorrection = mockCreate.mock.calls[0][0].messages[1].content;
+        expect(sentToCorrection).not.toContain('Jean DOSSOU');
+        expect(sentToCorrection).not.toContain('ACME SARL');
+    });
+
+    it("renvoie le contrat corrigé avec les vraies coordonnées réinsérées", async () => {
+        mockChatResponse('CONTRAT\n\nArticle 1 - Objet\n[[PARTIE_A_NOM]] et [[PARTIE_B_NOM]], avec clause de résiliation.'); // correction
+        mockChatResponse('CONTRAT\n\nArticle 1 - Objet\n[[PARTIE_A_NOM]] et [[PARTIE_B_NOM]], avec clause de résiliation.'); // relecture finale
+
+        const result = await aiService.applyAuditRecommendations(
+            contractText,
+            ['Absence de clause de résiliation'],
+            [],
+            { partyAData: partyA, partyBData: partyB }
+        );
+
+        expect(result.content).toContain('Jean DOSSOU');
+        expect(result.content).toContain('ACME SARL');
+        expect(result.content).toContain('avec clause de résiliation');
+        expect(result.content).not.toContain('[[PARTIE_A_NOM]]');
     });
 });

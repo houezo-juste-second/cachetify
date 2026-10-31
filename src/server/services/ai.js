@@ -2,6 +2,7 @@ const Groq = require('groq-sdk');
 const logger = require('../utils/logger');
 const { config } = require('../config');
 const { AppError } = require('../utils/errors');
+const { formatLegalConstraintsForPrompt } = require('../../lib/legal-constraints');
 
 // Structure des articles imposée au LLM, par type de contrat. Chaque type de contrat
 // obéit à un régime juridique différent (droit du travail pour CDI/CDD, droit du bail
@@ -217,6 +218,20 @@ class AIService {
         return out;
     }
 
+    // Filet de sécurité pour generateContract : malgré la consigne du prompt, le modèle peut
+    // halluciner un marqueur de masquage pour un champ NON fourni (ex. écrire
+    // "[[PARTIE_B_ADRESSE]]" par mimétisme du motif vu pour les champs réellement fournis,
+    // alors qu'aucune valeur réelle n'a jamais existé pour celui-ci). unmaskText() ne peut pas
+    // le remplacer puisqu'il ne figure pas dans `entries` (il n'a jamais été un vrai marqueur
+    // posé par maskPartyData) — sans ce filet, il resterait visible tel quel dans le contrat
+    // final, exposant le mécanisme de masquage lui-même. Journalise l'incident pour suivi.
+    stripStrayMaskMarkers(text, templateType) {
+        const found = text.match(/\[\[[A-Z0-9_]+\]\]/g);
+        if (!found) return text;
+        logger.warn(`Marqueur(s) de masquage halluciné(s) par le modèle pour le type ${templateType} : ${found.join(', ')}`);
+        return text.replace(/\[\[[A-Z0-9_]+\]\]/g, '');
+    }
+
     // Filet de sécurité pour validateContract : un contrat peut contenir un courriel ou un
     // numéro de téléphone qui ne correspond à aucun champ de formulaire connu (contrat
     // importé, retapé à la main). Remplace ce qui ressemble à ces motifs par un marqueur
@@ -274,7 +289,10 @@ class AIService {
             // sections imposées + rappel de clauses standards font quelques centaines de
             // tokens) tout en restant assez généreux pour un contrat complet en Markdown.
 
-            const content = this.unmaskText(rawContent, maskEntries);
+            const correctedContent = await this.selfReviewAndCorrect(rawContent, templateType);
+            const reviewedContent = await this.finalCoherenceCheck(correctedContent, templateType);
+
+            const content = this.stripStrayMaskMarkers(this.unmaskText(reviewedContent, maskEntries), templateType);
             const suggestions = this.extractClauseSuggestions(content);
 
             logger.info(`Contract generated for template: ${templateType}`);
@@ -285,26 +303,143 @@ class AIService {
         }
     }
 
-    // ─── Amélioration d'une clause ───────────────────────────────────────────────
-    async improveClause(clause, context) {
+    // ─── Relecture et correction automatique du premier jet ─────────────────────
+    /**
+     * Relance, juste après la rédaction, la même analyse que fait le bouton « Auditer »
+     * (validateContract) sur le texte encore masqué — jamais sur la version démasquée, pour
+     * garder la même garantie de confidentialité que generateContract lui-même. Si des
+     * problèmes sont relevés, une seconde passe les corrige avant que le contrat ne soit
+     * jamais montré à l'utilisateur. Objectif : qu'un audit manuel ultérieur ne remonte plus
+     * qu'une liste courte, voire vide, au lieu de découvrir après coup des défauts qui
+     * auraient pu être corrigés dès la rédaction.
+     *
+     * Best-effort et jamais bloquant : si l'audit ou la correction échoue (limite de débit
+     * Groq, réponse mal formée...), on retombe sur le premier jet tel quel plutôt que de faire
+     * échouer toute la génération — le bouton « Auditer » reste disponible en secours.
+     */
+    async selfReviewAndCorrect(maskedContent, templateType) {
         try {
-            const text = await this._chat([
+            const auditText = await this._chat([
                 {
                     role: 'system',
-                    content: 'Tu es un expert juridique. Tu améliores des clauses contractuelles, en TEXTE BRUT (jamais de Markdown : pas de #, **, *, `, ni de tableaux avec des |). Tu réponds toujours avec le format :\nAMÉLIORATION: [la clause améliorée]\nEXPLICATION: [explication courte]',
+                    content: 'Tu es un expert juridique. Tu analyses des contrats et réponds toujours avec le format exact :\nPROBLÈMES:\n- [liste]\nSUGGESTIONS:\n- [liste]',
                 },
                 {
                     role: 'user',
-                    content: `Améliore ce texte juridique pour le rendre plus clair et précis, en conservant sa structure en articles et son format texte brut (aucun symbole Markdown).\n${context ? `Contexte: ${context}\n` : ''}Texte original:\n${clause}`,
+                    content: `Analyse ce contrat et identifie les problèmes de conformité et les suggestions d'amélioration :\n\n${maskedContent}`,
                 },
-            ], { max_tokens: 2048 });
+            ], { max_tokens: 2048, temperature: 0 });
 
-            const [improved, explanation] = this.parseImprovement(text);
-            logger.info('Clause improved successfully');
-            return { improved, explanation };
+            const { issues, suggestions } = this.parseValidation(auditText);
+            if (issues.length === 0) return maskedContent;
+
+            const corrected = await this.correctFromFindings(maskedContent, issues, suggestions);
+            logger.info(`Contract self-review corrected ${issues.length} issue(s) before returning, template ${templateType}`);
+            return corrected;
         } catch (error) {
-            logger.error('Error improving clause:', error);
-            throw new AppError('Failed to improve clause', 500);
+            logger.warn('Self-review/correction pass failed, returning first-draft contract instead:', error);
+            return maskedContent;
+        }
+    }
+
+    // ─── Correction à partir de points déjà identifiés ───────────────────────────
+    /**
+     * Réécrit un contrat (texte masqué) pour traiter une liste de problèmes/suggestions déjà
+     * identifiés ailleurs — partagée par selfReviewAndCorrect (passe automatique juste après
+     * la rédaction) et applyAuditRecommendations (bouton manuel après un audit demandé par
+     * l'utilisateur, potentiellement sur un texte modifié à la main entre-temps). Une seule
+     * passe de réécriture, jamais un dialogue multi-tours : le prompt contient déjà tout ce
+     * dont le modèle a besoin.
+     *
+     * max_tokens volontairement plus bas que les 6000 de la rédaction initiale : ici le
+     * prompt contient en plus le contrat ENTIER (pas seulement des consignes), ce qui
+     * rapproche le total prompt + max_tokens du plafond TPM de 8000 du palier Groq gratuit
+     * (voir le commentaire détaillé sur ce même plafond dans generateContract). Le texte
+     * corrigé n'a normalement pas à être plus long que l'original, donc 4096 reste largement
+     * suffisant tout en gardant de la marge.
+     */
+    async correctFromFindings(maskedContent, issues, suggestions) {
+        const findings = [
+            ...issues.map((i) => `- (problème) ${i}`),
+            ...(suggestions || []).map((s) => `- (suggestion) ${s}`),
+        ].join('\n');
+
+        const revised = await this._chat([
+            {
+                role: 'system',
+                content: 'Tu es un avocat d\'affaires expert. Tu corriges un contrat pour qu\'il ne présente plus aucun des problèmes listés et appliques les suggestions pertinentes, sans rien changer d\'autre que nécessaire. Tu réponds UNIQUEMENT avec le texte intégral du contrat corrigé, en TEXTE BRUT, sans aucun commentaire ni explication en dehors du contrat lui-même, et sans aucune syntaxe Markdown (pas de #, **, *, `, tableaux avec des |). Conserve la structure en articles ("Article N - Titre"). N\'invente aucune information absente et n\'écris jamais de texte entre crochets doubles comme "[[PARTIE_A_NOM]]".',
+            },
+            {
+                role: 'user',
+                content: `Voici un contrat et des points relevés par une vérification de conformité. Corrige le contrat en conséquence.\n\nPOINTS À TRAITER :\n${findings}\n\nCONTRAT À CORRIGER :\n${maskedContent}`,
+            },
+        ], { temperature: 0.2, max_tokens: 4096 });
+
+        return (revised && revised.trim()) ? revised : maskedContent;
+    }
+
+    // ─── Relecture finale de cohérence et de grammaire ───────────────────────────
+    /**
+     * Dernière passe, toujours exécutée (rédaction initiale ET correction manuelle/auto),
+     * dédiée UNIQUEMENT à la grammaire, l'orthographe et la cohérence interne (numérotation
+     * des articles, termes utilisés pour désigner chaque partie, dates, renvois internes) —
+     * jamais au fond ni aux clauses, qui relèvent de l'audit de conformité. Contrairement à
+     * ce dernier, pas besoin d'un aller-retour audit-puis-correction : une seule relecture
+     * corrective suffit, avec consigne explicite de renvoyer le texte à l'identique s'il est
+     * déjà correct, pour ne pas introduire de changement non désiré sur un texte déjà propre.
+     *
+     * Best-effort et jamais bloquant, même logique que selfReviewAndCorrect : un échec
+     * retombe sur la version précédente plutôt que de faire échouer tout l'appelant.
+     */
+    async finalCoherenceCheck(maskedContent, templateType) {
+        try {
+            const reviewed = await this._chat([
+                {
+                    role: 'system',
+                    content: 'Tu es un relecteur juridique rigoureux. Tu relis un contrat déjà rédigé pour corriger uniquement la grammaire, l\'orthographe et la cohérence interne (numérotation des articles, termes utilisés pour désigner chaque partie, dates, renvois internes) — jamais le fond ni les clauses elles-mêmes. Si le texte est déjà correct et cohérent, renvoie-le strictement à l\'identique. Tu réponds UNIQUEMENT avec le texte intégral, en TEXTE BRUT, sans aucun commentaire en dehors du contrat lui-même, sans aucune syntaxe Markdown (pas de #, **, *, `, tableaux avec des |), et sans écrire de texte entre crochets doubles comme "[[PARTIE_A_NOM]]".',
+                },
+                {
+                    role: 'user',
+                    content: `Relis ce contrat et corrige toute erreur de grammaire, d'orthographe ou d'incohérence interne, sans changer le fond :\n\n${maskedContent}`,
+                },
+            ], { temperature: 0, max_tokens: 4096 });
+
+            return (reviewed && reviewed.trim()) ? reviewed : maskedContent;
+        } catch (error) {
+            logger.warn(`Final coherence/grammar check failed for template ${templateType}, keeping previous version:`, error);
+            return maskedContent;
+        }
+    }
+
+    // ─── Application manuelle des recommandations d'un audit ────────────────────
+    /**
+     * Déclenchée par le bouton « Corriger automatiquement », affiché après un audit
+     * (validateContract) qui a relevé au moins un point. Reprend le contrat affiché à
+     * l'utilisateur (donc démasqué — contrairement à generateContract/selfReviewAndCorrect,
+     * qui opèrent sur un texte jamais démasqué) et les points déjà identifiés par cet audit,
+     * et produit une version corrigée. Remasque les données personnelles des parties avant
+     * tout envoi au modèle, exactement comme validateContract, puisque ce texte contient déjà
+     * les vraies coordonnées des parties — jamais envoyées en clair à un service tiers.
+     */
+    async applyAuditRecommendations(contractText, issues, suggestions, { partyAData, partyBData } = {}) {
+        try {
+            const maskEntries = [];
+            if (partyAData) maskEntries.push(...this.maskPartyData(partyAData, 'PARTIE_A').entries);
+            if (partyBData) maskEntries.push(...this.maskPartyData(partyBData, 'PARTIE_B').entries);
+
+            const maskedFull = this.maskText(contractText, maskEntries);
+            const { masked: maskedText, entries: freeTextEntries } = this.maskFreeTextPii(maskedFull);
+            const allEntries = [...maskEntries, ...freeTextEntries];
+
+            const corrected = await this.correctFromFindings(maskedText, issues || [], suggestions || []);
+            const reviewed = await this.finalCoherenceCheck(corrected, 'manual-correction');
+
+            const content = this.stripStrayMaskMarkers(this.unmaskText(reviewed, allEntries), 'manual-correction');
+            logger.info(`Applied audit recommendations: ${(issues || []).length} issue(s), ${(suggestions || []).length} suggestion(s)`);
+            return { content };
+        } catch (error) {
+            logger.error('Error applying audit recommendations:', error);
+            throw new AppError('Failed to apply audit recommendations', 500);
         }
     }
 
@@ -538,13 +673,14 @@ Le contrat doit obligatoirement inclure les sections suivantes, bien séparées 
 ${sectionsList}
 
 ${STANDARD_CLAUSES_REMINDER}
+${formatLegalConstraintsForPrompt(templateType)}
 
 Rédige un contrat complet, en TEXTE BRUT uniquement — aucun symbole Markdown (pas de #, pas de **, pas de listes avec *, pas de tableaux avec des |, pas de guillemets inversés \` autour des montants, dates ou articles). Respecte ces règles de mise en forme :
 - La toute première ligne est le titre du contrat, en MAJUSCULES, seule sur sa ligne.
 - Chaque article commence sur sa propre ligne par "Article N - Titre de l'article" (numérotation continue, sans autre symbole devant).
 - Les paragraphes sont séparés par une ligne vide.
 - Pour l'article final ("Signatures et date"), rédige uniquement une formule de clôture en texte (lieu, date, nombre d'exemplaires, mention que chaque partie signe électroniquement via la plateforme) — NE DESSINE JAMAIS de tableau, de grille ou de lignes de signature manuscrite : la signature elle-même est gérée séparément par la plateforme, pas dans ce texte.
-- Pour identifier un particulier, n'utilise QUE les informations effectivement fournies ci-dessus (nom, adresse, email...). Si aucune date de naissance n'est fournie, ne l'invente jamais et ne laisse aucun espace réservé ou mention du type "né(e) le ___" — omets simplement cette précision.
+- Pour identifier une partie, n'utilise QUE les informations effectivement fournies ci-dessus. Si une information (adresse, téléphone, date de naissance, RCCM, IFU, représentant légal...) n'est pas fournie, ne l'invente jamais, n'écris aucun espace réservé ni mention du type "né(e) le ___" ou "domicilié(e) à ___", et n'écris surtout jamais de texte entre crochets doubles comme "[[PARTIE_A_ADRESSE]]" — ce ne sont pas des champs à recopier mais une protection interne que tu ne dois jamais reproduire ni imiter, y compris pour un champ absent. Omets simplement la précision manquante.
 
 Utilise un langage juridique précis et professionnel, en français courant compréhensible par un non-juriste.`;
     }
@@ -556,14 +692,6 @@ Utilise un langage juridique précis et professionnel, en français courant comp
             .map(line => line.replace(/^[#\s]+/, '').trim())
             .filter(Boolean)
             .slice(0, 5);
-    }
-
-    parseImprovement(result) {
-        const improvedMatch = result.match(/AMÉLIORATION:([\s\S]*?)(?=EXPLICATION:|$)/i);
-        const explanationMatch = result.match(/EXPLICATION:([\s\S]*?)$/i);
-        const improved = improvedMatch ? improvedMatch[1].trim() : result;
-        const explanation = explanationMatch ? explanationMatch[1].trim() : '';
-        return [improved, explanation];
     }
 
     // Le modèle ne respecte pas toujours le format demandé à la lettre : il ajoute parfois un

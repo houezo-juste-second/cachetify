@@ -8,7 +8,7 @@ export async function POST(request) {
         await authenticate(request);
         checkRateLimit(request, 'ai');
         const body = await request.json();
-        return NextResponse.json(await aiController.improveClause(body));
+        return NextResponse.json(await aiController.applyAuditRecommendations(body));
     } catch (error) {
         return apiError(error);
     }

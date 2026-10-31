@@ -30,11 +30,14 @@ async function correctInput(body) {
     return { message: 'Input corrected successfully', corrected };
 }
 
-async function improveClause(body) {
-    const { clause, context } = body;
-    if (!clause) throw new BadRequestError('Clause is required');
-    const result = await aiService.improveClause(clause, context);
-    return { message: 'Clause improved successfully', improved: result.improved, explanation: result.explanation };
+async function applyAuditRecommendations(body) {
+    const { contractText, issues, suggestions, partyAData, partyBData } = body;
+    if (!contractText) throw new BadRequestError('Contract text is required');
+    if (!Array.isArray(issues) || issues.length === 0) {
+        throw new BadRequestError('At least one issue from a prior audit is required');
+    }
+    const result = await aiService.applyAuditRecommendations(contractText, issues, suggestions, { partyAData, partyBData });
+    return { message: 'Audit recommendations applied successfully', contract: result.content };
 }
 
 async function suggestClauses(body) {
@@ -106,6 +109,6 @@ async function resolveJurisdictionCity(body) {
 }
 
 module.exports = {
-    generateContract, correctInput, improveClause, suggestClauses,
+    generateContract, correctInput, applyAuditRecommendations, suggestClauses,
     validateContract, analyzeImportedPdf, resolveJurisdictionCity,
 };

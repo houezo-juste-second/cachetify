@@ -40,17 +40,22 @@ export const aiApi = {
     },
 
     /**
-     * Improve a specific clause
+     * Applique les recommandations (problèmes + suggestions) d'un audit de conformité déjà
+     * effectué (validateContract) : réécrit le contrat pour les traiter, puis relit le
+     * résultat pour la grammaire et la cohérence interne, avant de le renvoyer. Les mêmes
+     * données de parties que generateContract/validateContract, pour le même masquage.
      */
-    async improveClause(data: {
-        clause: string;
-        context?: string;
+    async applyAuditRecommendations(data: {
+        contractText: string;
+        issues: string[];
+        suggestions: string[];
+        partyAData?: Record<string, any>;
+        partyBData?: Record<string, any>;
     }): Promise<{
-        improved: string;
-        explanation: string;
+        contract: string;
     }> {
         try {
-            const response = await apiClient.post('/api/ai/improve-clause', data);
+            const response = await apiClient.post('/api/ai/apply-recommendations', data);
             return response.data;
         } catch (error) {
             throw new Error(handleApiError(error));
