@@ -1,6 +1,7 @@
 const aiService = require('../services/ai');
+const prisma = require('../db');
 const logger = require('../utils/logger');
-const { BadRequestError } = require('../utils/errors');
+const { BadRequestError, NotFoundError, ForbiddenError } = require('../utils/errors');
 const { isLikelyPdf } = require('../utils/pdf-signature');
 
 // A digitally-signed PDF (Adobe Sign, DocuSign, Acrobat...) embeds a signature dictionary
@@ -14,13 +15,75 @@ function hasEmbeddedDigitalSignature(buffer) {
     return /\/ByteRange/.test(raw) && /\/(Sig|DocTimeStamp)\b/.test(raw);
 }
 
-async function generateContract(body) {
+// Les fonctions serverless Netlify ont un plafond d'exécution dur (10 à 26s selon le forfait —
+// "Request failed with status code 502" constaté en pratique le 1er novembre 2026 dès que la
+// pipeline dépassait ce plafond), bien en dessous des 150s+ que peut prendre la pipeline
+// complète (jusqu'à 4 appels Groq successifs). La rédaction tourne donc dans une Background
+// Function Netlify (jusqu'à 15 minutes) quand c'est possible — cette fonction crée juste la
+// ligne de suivi et déclenche ce travail, sans jamais l'attendre elle-même.
+//
+// Hors d'un environnement Netlify (développement local avec `next dev`, qui ne sert aucune
+// route /.netlify/functions/*), triggerBackgroundGeneration renvoie false et on fait le
+// travail directement ici, en l'attendant avant de répondre — le job sert alors seulement à
+// donner à l'appelant le même format de réponse (un identifiant à interroger) dans les deux
+// cas, pour qu'un seul chemin de code existe côté client.
+async function generateContract(user, body) {
     const { templateType, partyAData, partyBData, additionalClauses, context } = body;
     if (!templateType || !partyAData || !partyBData) {
         throw new BadRequestError('Template type, party A data, and party B data are required');
     }
-    const result = await aiService.generateContract(templateType, partyAData, partyBData, additionalClauses, context);
-    return { message: 'Contract generated successfully', contract: result.content, suggestions: result.suggestions };
+
+    const job = await prisma.aiGenerationJob.create({ data: { userId: user.userId } });
+
+    const triggered = await triggerBackgroundGeneration(job.id, { templateType, partyAData, partyBData, additionalClauses, context });
+    if (!triggered) {
+        try {
+            const result = await aiService.generateContract(templateType, partyAData, partyBData, additionalClauses, context);
+            await prisma.aiGenerationJob.update({
+                where: { id: job.id },
+                data: { status: 'READY', resultContent: result.content, resultSuggestions: result.suggestions },
+            });
+        } catch (err) {
+            await prisma.aiGenerationJob.update({
+                where: { id: job.id },
+                data: { status: 'FAILED', errorMessage: err.message || 'Échec de la génération' },
+            }).catch(() => {});
+        }
+    }
+
+    return { jobId: job.id };
+}
+
+async function triggerBackgroundGeneration(jobId, payload) {
+    // URL n'est injectée par Netlify que dans un vrai environnement Netlify (fonctions,
+    // production) — jamais sous `next dev` en local. Sa seule présence suffit à décider s'il y
+    // a une Background Function à déclencher, sans dépendre d'une variable spécifique au
+    // contexte de build (NETLIFY), pas garantie au moment de l'exécution d'une requête.
+    const siteUrl = process.env.URL;
+    if (!siteUrl) return false;
+    try {
+        const response = await fetch(`${siteUrl}/.netlify/functions/generate-contract-background`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ jobId, ...payload }),
+        });
+        return response.ok;
+    } catch (err) {
+        logger.warn(`Impossible de déclencher generate-contract-background pour le job ${jobId}, repli sur l'exécution directe :`, err.message);
+        return false;
+    }
+}
+
+/** Interrogé par l'interface pendant que la rédaction tourne en arrière-plan (ou juste après,
+ *  si elle a été faite directement ci-dessus) — jamais le jobId d'un autre utilisateur. */
+async function getGenerationJobStatus(user, jobId) {
+    const job = await prisma.aiGenerationJob.findUnique({ where: { id: jobId } });
+    if (!job) throw new NotFoundError('Génération introuvable');
+    if (job.userId !== user.userId) throw new ForbiddenError('Non autorisé');
+
+    if (job.status === 'PENDING') return { status: 'PENDING' };
+    if (job.status === 'FAILED') return { status: 'FAILED', error: job.errorMessage || 'La génération du contrat a échoué.' };
+    return { status: 'READY', contract: job.resultContent, suggestions: job.resultSuggestions };
 }
 
 async function correctInput(body) {
@@ -109,6 +172,6 @@ async function resolveJurisdictionCity(body) {
 }
 
 module.exports = {
-    generateContract, correctInput, applyAuditRecommendations, suggestClauses,
+    generateContract, getGenerationJobStatus, correctInput, applyAuditRecommendations, suggestClauses,
     validateContract, analyzeImportedPdf, resolveJurisdictionCity,
 };

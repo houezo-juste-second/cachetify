@@ -5,10 +5,10 @@ import aiController from '../../../../server/controllers/ai';
 
 export async function POST(request) {
     try {
-        await authenticate(request);
+        const user = await authenticate(request);
         checkRateLimit(request, 'ai');
         const body = await request.json();
-        return NextResponse.json(await aiController.generateContract(body));
+        return NextResponse.json(await aiController.generateContract(user, body));
     } catch (error) {
         return apiError(error);
     }

@@ -388,3 +388,32 @@ model RefreshToken {
   @@index([userId])
   @@map("refresh_tokens")
 }
+
+// ==================== GENERATION IA ASYNCHRONE (Netlify Background Functions) ====================
+//
+// Constate en pratique le 1er novembre 2026 : les fonctions serverless Netlify ont un plafond
+// d'execution dur (10 a 26s selon le forfait — "Request failed with status code 502" des que la
+// redaction depassait ce plafond), bien en dessous des 150s+ que peut prendre la pipeline
+// complete (redaction, auto-relecture, correction, relecture finale — jusqu'a 4 appels Groq
+// successifs). En production, la redaction tourne donc desormais dans une Background Function
+// Netlify (jusqu'a 15 minutes), et cette table garde son etat le temps que l'interface vienne
+// le consulter par sondage plutot que d'attendre une reponse HTTP qui serait coupee.
+enum AiGenerationJobStatus {
+  PENDING
+  READY
+  FAILED
+}
+
+model AiGenerationJob {
+  id                String                @id @default(uuid())
+  userId            String                @map("user_id")
+  status            AiGenerationJobStatus @default(PENDING)
+  resultContent     String?               @map("result_content") @db.Text
+  resultSuggestions Json?                 @map("result_suggestions")
+  errorMessage      String?               @map("error_message")
+  createdAt         DateTime              @default(now()) @map("created_at")
+  updatedAt         DateTime              @updatedAt @map("updated_at")
+
+  @@index([userId])
+  @@map("ai_generation_jobs")
+}

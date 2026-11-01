@@ -1,5 +1,26 @@
 import apiClient, { handleApiError } from './client';
 
+// En production (fonctions serverless Netlify, plafonnées à 10-26s), la rédaction tourne en
+// arrière-plan (voir aiController.generateContract) : l'appel de départ répond tout de suite
+// avec un identifiant de job, et c'est ce sondage qui attend le vrai résultat — jusqu'à 150s+
+// mesurés en pratique pour une rédaction complète (rédaction, auto-relecture, correction,
+// relecture finale). En développement local (`next dev`, sans fonction en arrière-plan
+// disponible), le serveur fait déjà tout le travail avant même de répondre au démarrage : le
+// premier sondage ci-dessous voit alors le job déjà prêt, sans vraie attente.
+const GENERATION_POLL_INTERVAL_MS = 3000;
+const GENERATION_MAX_POLLS = 100; // ~5 minutes, au-delà des 150s+ déjà observés
+
+async function pollGenerationJob(jobId: string): Promise<{ contract: string; suggestions: string[] }> {
+    for (let attempt = 0; attempt < GENERATION_MAX_POLLS; attempt++) {
+        const response = await apiClient.get(`/api/ai/generate-contract/status/${jobId}`);
+        const { status, contract, suggestions, error } = response.data;
+        if (status === 'READY') return { contract, suggestions };
+        if (status === 'FAILED') throw new Error(error || 'La génération du contrat a échoué.');
+        await new Promise((resolve) => setTimeout(resolve, GENERATION_POLL_INTERVAL_MS));
+    }
+    throw new Error('La génération du contrat prend plus de temps que prévu. Réessayez plus tard.');
+}
+
 export const aiApi = {
     /**
      * Correct input using AI
@@ -32,16 +53,8 @@ export const aiApi = {
         suggestions: string[];
     }> {
         try {
-            // Le délai global du client (30s, voir client.ts) est bien trop court pour cet
-            // appel : la rédaction enchaîne jusqu'à 4 appels Groq successifs (premier jet,
-            // auto-relecture, correction si besoin, relecture finale de cohérence), et un
-            // essai réel sur 8 contrats a mesuré jusqu'à 151s pour un seul de ces appels
-            // complets. Sans ce délai étendu, le navigateur abandonnait la requête et
-            // affichait un échec alors que le serveur, lui, continuait de travailler et
-            // terminait bel et bien la génération avec succès quelques dizaines de secondes
-            // plus tard — un résultat perdu pour l'utilisateur, jamais vu par l'interface.
-            const response = await apiClient.post('/api/ai/generate-contract', data, { timeout: 180000 });
-            return response.data;
+            const response = await apiClient.post('/api/ai/generate-contract', data);
+            return await pollGenerationJob(response.data.jobId);
         } catch (error) {
             throw new Error(handleApiError(error));
         }
