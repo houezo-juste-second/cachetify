@@ -32,7 +32,15 @@ export const aiApi = {
         suggestions: string[];
     }> {
         try {
-            const response = await apiClient.post('/api/ai/generate-contract', data);
+            // Le délai global du client (30s, voir client.ts) est bien trop court pour cet
+            // appel : la rédaction enchaîne jusqu'à 4 appels Groq successifs (premier jet,
+            // auto-relecture, correction si besoin, relecture finale de cohérence), et un
+            // essai réel sur 8 contrats a mesuré jusqu'à 151s pour un seul de ces appels
+            // complets. Sans ce délai étendu, le navigateur abandonnait la requête et
+            // affichait un échec alors que le serveur, lui, continuait de travailler et
+            // terminait bel et bien la génération avec succès quelques dizaines de secondes
+            // plus tard — un résultat perdu pour l'utilisateur, jamais vu par l'interface.
+            const response = await apiClient.post('/api/ai/generate-contract', data, { timeout: 180000 });
             return response.data;
         } catch (error) {
             throw new Error(handleApiError(error));
@@ -55,7 +63,9 @@ export const aiApi = {
         contract: string;
     }> {
         try {
-            const response = await apiClient.post('/api/ai/apply-recommendations', data);
+            // Même raison que generateContract ci-dessus : jusqu'à 2 appels Groq successifs
+            // (correction puis relecture finale), bien au-delà du délai global de 30s.
+            const response = await apiClient.post('/api/ai/apply-recommendations', data, { timeout: 180000 });
             return response.data;
         } catch (error) {
             throw new Error(handleApiError(error));
@@ -93,11 +103,14 @@ export const aiApi = {
         suggestions: string[];
     }> {
         try {
+            // Même raison que generateContract ci-dessus : un seul appel Groq, mais sur
+            // jusqu'à 20000 caractères de contrat (voir validateContract côté serveur), ce qui
+            // peut à lui seul dépasser le délai global de 30s.
             const response = await apiClient.post('/api/ai/validate', {
                 contractText,
                 partyAData: parties?.partyAData,
                 partyBData: parties?.partyBData,
-            });
+            }, { timeout: 180000 });
             return response.data;
         } catch (error) {
             throw new Error(handleApiError(error));

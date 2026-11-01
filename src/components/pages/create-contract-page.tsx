@@ -1630,7 +1630,12 @@ export function CreateContractPage({ template }: CreateContractPageProps = {}) {
                     <div className="absolute inset-0 bg-[#9C27B0]/20 rounded-full animate-ping" />
                   </div>
                   <h2 className="mb-4 font-bold text-2xl text-[#9C27B0]">Génération du contrat...</h2>
-                  <p className="text-muted-foreground mb-8 text-lg">Remplissage du modèle avec vos informations.</p>
+                  <p className="text-muted-foreground mb-2 text-lg">Rédaction, vérification de conformité et correction automatiques.</p>
+                  {/* Attente honnête plutôt qu'un message optimiste qui ne correspond pas à la
+                      réalité : la pipeline enchaîne jusqu'à 4 appels au modèle de rédaction
+                      (premier jet, auto-relecture, correction si besoin, relecture finale), et
+                      un essai réel a mesuré jusqu'à 151s pour un seul contrat. */}
+                  <p className="text-muted-foreground mb-8 text-sm">Cela peut prendre jusqu'à une minute, parfois un peu plus — merci de patienter sans recharger la page.</p>
                   <div className="max-w-md mx-auto">
                     <div className="h-3 bg-muted rounded-full overflow-hidden border">
                       <div className="h-full bg-gradient-to-r from-[#9C27B0] to-[#E91E63] animate-[loading_2s_infinite]" />
