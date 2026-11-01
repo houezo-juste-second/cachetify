@@ -1,8 +1,8 @@
 /**
  * Tests de la vérification publique (essai E3, garde-fous de confidentialité de la page
  * publique — mémoire, chapitre 2 et chapitre 3). Deux choses testées séparément : la fonction
- * pure toInitials(), et la réponse de getPublicVerification, dont on vérifie qu'elle ne
- * contient jamais le titre ni un nom complet, et qu'elle échoue sur un ancien identifiant
+ * pure toFirstName(), et la réponse de getPublicVerification, dont on vérifie qu'elle ne
+ * contient jamais le titre ni un nom de famille, et qu'elle échoue sur un ancien identifiant
  * numérique (l'énumération que le jeton public est censé empêcher).
  */
 jest.mock('../../db', () => ({
@@ -15,20 +15,20 @@ jest.mock('../../services/notification', () => ({}));
 jest.mock('../../utils/logger', () => ({ info: jest.fn(), error: jest.fn(), warn: jest.fn() }));
 
 const prisma = require('../../db');
-const { getPublicVerification, toInitials } = require('../contract');
+const { getPublicVerification, toFirstName } = require('../contract');
 
-describe('toInitials', () => {
-    it('réduit un nom complet à ses initiales', () => {
-        expect(toInitials('Jean DOSSOU')).toBe('J.D.');
+describe('toFirstName', () => {
+    it("réduit un nom complet à son prénom", () => {
+        expect(toFirstName('Jean DOSSOU')).toBe('Jean');
     });
 
-    it('gère un nom composé de plusieurs mots', () => {
-        expect(toInitials('Jean-Pierre Marie DOSSOU')).toBe('J.M.D.');
+    it('prend le premier mot pour un prénom composé', () => {
+        expect(toFirstName('Jean-Pierre Marie DOSSOU')).toBe('Jean-Pierre');
     });
 
     it('renvoie null pour un nom absent', () => {
-        expect(toInitials(null)).toBeNull();
-        expect(toInitials('')).toBeNull();
+        expect(toFirstName(null)).toBeNull();
+        expect(toFirstName('')).toBeNull();
     });
 });
 
@@ -38,7 +38,7 @@ describe('toInitials', () => {
 describe('getPublicVerification', () => {
     beforeEach(() => jest.clearAllMocks());
 
-    it("ne renvoie ni le titre ni un nom complet, seulement les initiales", async () => {
+    it("ne renvoie ni le titre ni un nom de famille, seulement le prénom", async () => {
         prisma.contractCache.findUnique.mockResolvedValue({
             id: 'draft-1',
             contractId: null,
@@ -53,9 +53,9 @@ describe('getPublicVerification', () => {
         const payload = await getPublicVerification('un-jeton-non-devinable');
 
         expect(payload.title).toBeUndefined();
-        expect(payload.signatories[0].initials).toBe('J.D.');
+        expect(payload.signatories[0].firstName).toBe('Jean');
         expect(payload.signatories[0].name).toBeUndefined();
-        expect(JSON.stringify(payload)).not.toContain('Jean DOSSOU');
+        expect(JSON.stringify(payload)).not.toContain('DOSSOU');
     });
 
     it("recherche uniquement par jeton public, jamais par identifiant numérique", async () => {

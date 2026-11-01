@@ -420,19 +420,21 @@ async function storeCertificate(user, contractId, file) {
     return { cid, sha256Hash, alreadyExisted: false };
 }
 
-// Initiales d'un nom complet, pour la page publique : "Jean DOSSOU" -> "J.D.". Jamais le nom
-// entier — voir mémoire, chapitre 2, section Sécurité et protection des données.
-function toInitials(fullName) {
+// Prénom seul d'un nom complet, pour la page publique : "Jean DOSSOU" -> "Jean". Jamais le
+// nom de famille ni le nom complet — voir mémoire, chapitre 2, section Sécurité et protection
+// des données. Suppose l'ordre "prénom d'abord" utilisé partout ailleurs dans l'app (saisie
+// des parties, génération des contrats).
+function toFirstName(fullName) {
     if (!fullName || typeof fullName !== 'string') return null;
-    const initials = fullName.trim().split(/\s+/).map((part) => part[0]?.toUpperCase()).filter(Boolean).join('.');
-    return initials ? `${initials}.` : null;
+    const firstName = fullName.trim().split(/\s+/)[0];
+    return firstName || null;
 }
 
 /**
  * Vérification publique, sans authentification — ce que le code QR d'un certificat pointe.
  * Un tiers qui le scanne n'a pas de compte Cachetify : référence, statut, empreinte, ancrage
- * blockchain, et les signataires réduits à leurs initiales — jamais le titre, un nom complet,
- * un courriel, le contenu ni la référence de stockage.
+ * blockchain, et les signataires réduits à leur seul prénom — jamais le titre, un nom de
+ * famille, un courriel, le contenu ni la référence de stockage.
  */
 async function getPublicVerification(token) {
     const contract = await prisma.contractCache.findUnique({ where: { publicToken: token }, include: { signatories: true } });
@@ -475,7 +477,7 @@ async function getPublicVerification(token) {
         isExternalPdf: !!contract.metadata?.isExternalPdf,
         verifiedOnChain,
         signatories: contract.signatories.map((s) => ({
-            initials: toInitials(s.name),
+            firstName: toFirstName(s.name),
             hasSigned: s.walletAddress ? signedAddresses.has(s.walletAddress.toLowerCase()) : false,
         })),
     };
@@ -519,7 +521,7 @@ async function getAdminContractsSummary() {
 }
 
 module.exports = {
-    hasContractAccess, toInitials,
+    hasContractAccess, toFirstName,
     saveDraft, getDraftDetails, markDraftDeployed, resendSignatureRequest, saveSignatureImage,
     getContractsSummary, getCachedContracts, syncContract, syncAllContracts,
     searchContracts, getContractDetails, storeCertificate, getPublicVerification,

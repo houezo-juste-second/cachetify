@@ -26,7 +26,7 @@ interface VerificationData {
   sha256Hash: string | null;
   isExternalPdf: boolean;
   verifiedOnChain: boolean;
-  signatories: { initials: string | null; hasSigned: boolean }[];
+  signatories: { firstName: string | null; hasSigned: boolean }[];
   /** Empreinte du certificat officiel (le PDF avec code QR) — distincte de sha256Hash (le
    *  contenu brut). Un utilisateur peut redéposer l'un ou l'autre selon ce qu'il a gardé ;
    *  les deux doivent être reconnus comme authentiques. */
@@ -202,7 +202,7 @@ export function PublicVerifyPage({ id }: PublicVerifyPageProps) {
                   <div className="space-y-2">
                     {data.signatories.map((s, i) => (
                       <div key={i} className="flex items-center justify-between text-sm bg-muted rounded-lg px-3 py-2">
-                        <span>{s.initials || "Signataire"}</span>
+                        <span>{s.firstName || "Signataire"}</span>
                         {s.hasSigned ? (
                           <span className="flex items-center gap-1 text-[#4CAF50] font-medium text-xs">
                             <CheckCircle2 className="w-3.5 h-3.5" /> Signé

@@ -246,7 +246,7 @@ export const contractsApi = {
      */
     /** id est le jeton public non devinable (publicToken), jamais un identifiant numérique
      *  ni un UUID de brouillon — voir mémoire, chapitre 2, section Sécurité et protection des
-     *  données. Ni titre ni nom complet dans la réponse : voir toInitials côté serveur. */
+     *  données. Ni titre ni nom de famille dans la réponse : voir toFirstName côté serveur. */
     async getPublicVerification(id: string): Promise<{
         reference: number;
         status: string;
@@ -258,7 +258,7 @@ export const contractsApi = {
          *  contract rather than served from the cache — false means the on-chain read failed
          *  and the response fell back to the (still trustworthy, just not freshly-verified) cache. */
         verifiedOnChain: boolean;
-        signatories: { initials: string | null; hasSigned: boolean }[];
+        signatories: { firstName: string | null; hasSigned: boolean }[];
         /** Empreinte SHA-256 du certificat officiel (le PDF avec code QR, ou pour un import
          *  le document original fusionné avec ce certificat) — déposée une seule fois par
          *  contrat via storeCertificate ci-dessous, servie ici depuis le cache. Distincte de
