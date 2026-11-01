@@ -9,6 +9,25 @@ import { useWallets } from '@privy-io/react-auth';
 
 const MOCK_MODE = process.env.NEXT_PUBLIC_MOCK_BLOCKCHAIN === 'true';
 
+// Constaté en pratique le 1er novembre 2026 : signer.provider.waitForTransaction() n'a par
+// défaut aucune limite de temps. Quand le nœud RPC du réseau de test devient instable
+// ("RPC endpoint returned too many errors, retrying..."), cet appel peut rester en attente
+// indéfiniment — le bouton reste bloqué sur "Envoi en cours..." sans jamais afficher d'erreur,
+// alors que la transaction, elle, a déjà été envoyée au réseau et peut très bien finir par
+// être minée malgré tout. 2 minutes, généreux au vu des délais déjà mesurés sur ce réseau.
+const TX_CONFIRMATION_TIMEOUT_MS = 120000;
+const TX_CONFIRMATION_TIMEOUT_MESSAGE =
+    "La transaction a bien été envoyée, mais sa confirmation prend plus de temps que prévu (le réseau de test est peut-être instable). Elle a peut-être quand même réussi : vérifiez dans quelques instants avant de réessayer.";
+
+function waitForTransactionWithTimeout(provider: ethers.Provider, hash: string) {
+    return new Promise<ethers.TransactionReceipt | null>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error(TX_CONFIRMATION_TIMEOUT_MESSAGE)), TX_CONFIRMATION_TIMEOUT_MS);
+        provider.waitForTransaction(hash)
+            .then((receipt) => { clearTimeout(timer); resolve(receipt); })
+            .catch((err) => { clearTimeout(timer); reject(err); });
+    });
+}
+
 export function useContract() {
     const { isConnected, sendTransaction } = useWeb3();
     const { wallets } = useWallets();
@@ -65,7 +84,7 @@ export function useContract() {
             const txResponse = await sendTransaction(contractManagerAddress, data);
             
             // Note: with Privy we just get the tx hash back, we need to wait for it using a standard provider
-            const receipt = await signer.provider.waitForTransaction(txResponse.hash);
+            const receipt = await waitForTransactionWithTimeout(signer.provider, txResponse.hash);
             if (!receipt || receipt.status === 0) {
                  throw new Error("Transaction failed on chain");
             }
@@ -110,7 +129,7 @@ export function useContract() {
             const contract = getContractManager(signer);
             const data = contract.interface.encodeFunctionData('emergencyPause', [reason]);
             const txResponse = await sendTransaction(contractManagerAddress, data);
-            await signer.provider!.waitForTransaction(txResponse.hash);
+            await waitForTransactionWithTimeout(signer.provider!, txResponse.hash);
             return true;
         } catch (err: any) {
             const message = err?.reason || err?.message || 'Failed to pause';
@@ -133,7 +152,7 @@ export function useContract() {
             const contract = getContractManager(signer);
             const data = contract.interface.encodeFunctionData('resumeContract', [reason]);
             const txResponse = await sendTransaction(contractManagerAddress, data);
-            await signer.provider!.waitForTransaction(txResponse.hash);
+            await waitForTransactionWithTimeout(signer.provider!, txResponse.hash);
             return true;
         } catch (err: any) {
             const message = err?.reason || err?.message || 'Failed to resume';
@@ -182,7 +201,7 @@ export function useContract() {
 
             const txResponse = await sendTransaction(contractManagerAddress, data);
             
-            const receipt = await signer.provider.waitForTransaction(txResponse.hash);
+            const receipt = await waitForTransactionWithTimeout(signer.provider, txResponse.hash);
             if (!receipt || receipt.status === 0) {
                  throw new Error("Transaction failed on chain");
             }
