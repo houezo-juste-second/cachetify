@@ -324,7 +324,8 @@ class AIService {
             // de masquage pourtant fourni (ex. "[[PARTIE_A_NOM]]" pour un nom réellement donné)
             // par un espace réservé lisible ("[nom à compléter]") — un cas que
             // preservesAllMaskers ne peut pas rattraper plus loin dans le pipeline puisque le
-            // marqueur manque déjà dès ce premier jet. On ne vérifie que les marqueurs de
+            // marqueur manque déjà dès ce premier jet, avant même d'atteindre
+            // selfReviewAndCorrect ou finalCoherenceCheck. On ne vérifie que les marqueurs de
             // NOM (jamais ceux d'adresse, téléphone, RCCM...) : un contrat identifie toujours
             // ses deux parties par leur nom dans le préambule, alors qu'il ne reprend pas
             // forcément chaque autre champ mot pour mot dans le corps du texte — vérifier tous
@@ -338,15 +339,20 @@ class AIService {
                 rawContent = await this._chat(draftMessages, { temperature: 0.2, max_tokens: 6000 });
             }
 
-            // L'auto-relecture + correction + relecture finale de cohérence (jusqu'à 3 appels
-            // Groq supplémentaires) a été retirée du jet par défaut : le plafond d'exécution des
-            // fonctions serverless Netlify (10 à 26s pour un appel synchrone, 15 minutes pour une
-            // Background Function mais limité côté client par le délai de sondage) rendait cette
-            // pipeline complète trop lente en pratique (150s+ mesurés), constaté en production le
-            // 2 novembre 2026. Le premier jet seul reste disponible, et les boutons « Auditer » /
-            // « Corriger automatiquement » couvrent la même relecture à la demande. À revisiter
-            // quand un modèle plus rapide sera disponible.
-            const content = this.stripStrayMaskMarkers(this.unmaskText(rawContent, maskEntries), templateType);
+            const { content: correctedContent, hadIssues } = await this.selfReviewAndCorrect(rawContent, templateType);
+            // La relecture finale de cohérence est un appel Groq à part entière (prompt ~=
+            // le contrat entier) ; quand l'auto-relecture n'a rien trouvé à corriger, le
+            // premier jet est déjà passé par un modèle à temperature 0.2 une seule fois et n'a
+            // aucune raison d'être systématiquement plus incohérent qu'une version "corrigée"
+            // qui, elle, aurait justifié cette seconde passe. On ne la lance donc que si
+            // l'auto-relecture a effectivement modifié le contrat — ce qui réduit le nombre
+            // d'appels Groq (donc le coût en tokens/jour) sans l'appliquer sur un texte où rien
+            // n'a changé.
+            const reviewedContent = hadIssues
+                ? await this.finalCoherenceCheck(correctedContent, templateType)
+                : correctedContent;
+
+            const content = this.stripStrayMaskMarkers(this.unmaskText(reviewedContent, maskEntries), templateType);
             const suggestions = this.extractClauseSuggestions(content);
 
             logger.info(`Contract generated for template: ${templateType}`);
@@ -357,13 +363,53 @@ class AIService {
         }
     }
 
+    // ─── Relecture et correction automatique du premier jet ─────────────────────
+    /**
+     * Relance, juste après la rédaction, la même analyse que fait le bouton « Auditer »
+     * (validateContract) sur le texte encore masqué — jamais sur la version démasquée, pour
+     * garder la même garantie de confidentialité que generateContract lui-même. Si des
+     * problèmes sont relevés, une seconde passe les corrige avant que le contrat ne soit
+     * jamais montré à l'utilisateur. Objectif : qu'un audit manuel ultérieur ne remonte plus
+     * qu'une liste courte, voire vide, au lieu de découvrir après coup des défauts qui
+     * auraient pu être corrigés dès la rédaction.
+     *
+     * Best-effort et jamais bloquant : si l'audit ou la correction échoue (limite de débit
+     * Groq, réponse mal formée...), on retombe sur le premier jet tel quel plutôt que de faire
+     * échouer toute la génération — le bouton « Auditer » reste disponible en secours.
+     */
+    async selfReviewAndCorrect(maskedContent, templateType) {
+        try {
+            const auditText = await this._chat([
+                {
+                    role: 'system',
+                    content: 'Tu es un expert juridique. Tu analyses des contrats et réponds toujours avec le format exact :\nPROBLÈMES:\n- [liste]\nSUGGESTIONS:\n- [liste]',
+                },
+                {
+                    role: 'user',
+                    content: `Analyse ce contrat et identifie les problèmes de conformité et les suggestions d'amélioration :\n\n${maskedContent}`,
+                },
+            ], { max_tokens: 2048, temperature: 0 });
+
+            const { issues, suggestions } = this.parseValidation(auditText);
+            if (issues.length === 0) return { content: maskedContent, hadIssues: false };
+
+            const corrected = await this.correctFromFindings(maskedContent, issues, suggestions);
+            logger.info(`Contract self-review corrected ${issues.length} issue(s) before returning, template ${templateType}`);
+            return { content: corrected, hadIssues: true };
+        } catch (error) {
+            logger.warn('Self-review/correction pass failed, returning first-draft contract instead:', error);
+            return { content: maskedContent, hadIssues: false };
+        }
+    }
+
     // ─── Correction à partir de points déjà identifiés ───────────────────────────
     /**
      * Réécrit un contrat (texte masqué) pour traiter une liste de problèmes/suggestions déjà
-     * identifiés ailleurs — utilisée par applyAuditRecommendations (bouton manuel après un audit
-     * demandé par l'utilisateur, potentiellement sur un texte modifié à la main entre-temps).
-     * Une seule passe de réécriture, jamais un dialogue multi-tours : le prompt contient déjà
-     * tout ce dont le modèle a besoin.
+     * identifiés ailleurs — partagée par selfReviewAndCorrect (passe automatique juste après
+     * la rédaction) et applyAuditRecommendations (bouton manuel après un audit demandé par
+     * l'utilisateur, potentiellement sur un texte modifié à la main entre-temps). Une seule
+     * passe de réécriture, jamais un dialogue multi-tours : le prompt contient déjà tout ce
+     * dont le modèle a besoin.
      *
      * max_tokens généreux (5500) mais pas sans limite : ici le prompt contient en plus le
      * contrat ENTIER (pas seulement des consignes), ce qui rapproche le total prompt +
@@ -407,7 +453,7 @@ class AIService {
 
     // ─── Relecture finale de cohérence et de grammaire ───────────────────────────
     /**
-     * Dernière passe, exécutée après la correction manuelle/auto (applyAuditRecommendations),
+     * Dernière passe, toujours exécutée (rédaction initiale ET correction manuelle/auto),
      * dédiée UNIQUEMENT à la grammaire, l'orthographe et la cohérence interne (numérotation
      * des articles, termes utilisés pour désigner chaque partie, dates, renvois internes) —
      * jamais au fond ni aux clauses, qui relèvent de l'audit de conformité. Contrairement à
@@ -415,8 +461,8 @@ class AIService {
      * corrective suffit, avec consigne explicite de renvoyer le texte à l'identique s'il est
      * déjà correct, pour ne pas introduire de changement non désiré sur un texte déjà propre.
      *
-     * Best-effort et jamais bloquant : un échec retombe sur la version précédente plutôt que de
-     * faire échouer tout l'appelant.
+     * Best-effort et jamais bloquant, même logique que selfReviewAndCorrect : un échec
+     * retombe sur la version précédente plutôt que de faire échouer tout l'appelant.
      */
     async finalCoherenceCheck(maskedContent, templateType) {
         try {
@@ -450,8 +496,8 @@ class AIService {
     /**
      * Déclenchée par le bouton « Corriger automatiquement », affiché après un audit
      * (validateContract) qui a relevé au moins un point. Reprend le contrat affiché à
-     * l'utilisateur (donc démasqué — contrairement à generateContract, qui opère sur un texte
-     * jamais démasqué) et les points déjà identifiés par cet audit,
+     * l'utilisateur (donc démasqué — contrairement à generateContract/selfReviewAndCorrect,
+     * qui opèrent sur un texte jamais démasqué) et les points déjà identifiés par cet audit,
      * et produit une version corrigée. Remasque les données personnelles des parties avant
      * tout envoi au modèle, exactement comme validateContract, puisque ce texte contient déjà
      * les vraies coordonnées des parties — jamais envoyées en clair à un service tiers.
