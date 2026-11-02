@@ -53,7 +53,16 @@ export const aiApi = {
         suggestions: string[];
     }> {
         try {
-            const response = await apiClient.post('/api/ai/generate-contract', data);
+            // Timeout explicite (au-delà du défaut de 30s du client, voir client.ts) : en
+            // développement local, sans Background Function Netlify disponible, ce POST fait
+            // toute la rédaction de façon synchrone avant de répondre (voir
+            // aiController.generateContract) — un seul appel Groq a déjà pris 29,3s en
+            // pratique le 2 novembre 2026, tout près de la limite par défaut. Le job avait
+            // bien réussi côté serveur (vérifié en base), mais le client avait déjà abandonné
+            // et affichait un faux échec. En production, ce POST répond presque
+            // instantanément (juste la création du job), donc ce timeout plus large ne change
+            // rien là-bas.
+            const response = await apiClient.post('/api/ai/generate-contract', data, { timeout: 120000 });
             return await pollGenerationJob(response.data.jobId);
         } catch (error) {
             throw new Error(handleApiError(error));
