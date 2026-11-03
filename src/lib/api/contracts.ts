@@ -46,10 +46,16 @@ export interface ContractSignatory {
 export const contractsApi = {
     /**
      * Save a draft contract and wait for signers (Option 1)
+     *
+     * Timeout plus large que le défaut de 30s du client (voir client.ts) : ce POST fait un
+     * aller-retour Prisma avant de répondre, et une connexion Postgres managée encore froide
+     * (constaté en pratique : une seule lecture de statut a déjà pris 29967ms) peut suffire à
+     * dépasser le défaut selon le round-trip réseau, même après la correction côté serveur qui
+     * retirait le plafond de 5s propre aux transactions interactives Prisma pour cet appel.
      */
     async saveDraft(data: any): Promise<{ contract: Contract }> {
         try {
-            const response = await apiClient.post('/api/contracts/draft', data);
+            const response = await apiClient.post('/api/contracts/draft', data, { timeout: 60000 });
             return response.data;
         } catch (error) {
             throw new Error(handleApiError(error));
@@ -73,18 +79,19 @@ export const contractsApi = {
      * hash on-chain and resolves the real contractId itself — it does not trust a
      * client-supplied contractId, so none is sent here.
      *
-     * This route does two sequential RPC calls against the chain (getTransactionReceipt,
-     * then getContractDetails inside syncContract) before it can respond, which on a public
-     * testnet RPC regularly runs close to the client's default 30s timeout (seen in practice
-     * at 29938ms server-side, which doesn't even count network transit) — the client would
-     * then abort and show a false "timeout exceeded" failure while the backend, unaware the
-     * client gave up, finishes successfully a moment later (contract saved, email sent). A
-     * longer timeout on this one slow, RPC-bound call avoids that false negative without
-     * loosening the default for every other, fast endpoint.
+     * This route chains several RPC calls against the chain (getReceiptWithRetry's up to 5
+     * attempts inside verifyDeploymentTx, then getContractDetails inside syncContract) plus
+     * DB writes and email dispatch before it can respond — on a flaky testnet RPC and/or a
+     * cold managed-Postgres connection this has been measured at 59968ms server-side (already
+     * past the previous 60s timeout here, which doesn't even count network transit): the
+     * client aborted and showed a false "timeout exceeded" failure while the backend, unaware
+     * the client gave up, finished successfully a moment later (contract saved, synced, email
+     * sent — verified in practice). A longer timeout on this one slow, RPC-and-DB-bound call
+     * avoids that false negative without loosening the default for every other, fast endpoint.
      */
     async markDraftDeployed(id: string, data: { transactionHash: string }): Promise<{ contract: Contract }> {
         try {
-            const response = await apiClient.post(`/api/contracts/draft/${id}/deploy`, data, { timeout: 60000 });
+            const response = await apiClient.post(`/api/contracts/draft/${id}/deploy`, data, { timeout: 120000 });
             return response.data;
         } catch (error) {
             throw new Error(handleApiError(error));

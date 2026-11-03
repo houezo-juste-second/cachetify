@@ -90,28 +90,32 @@ async function saveDraft(user, body) {
     }));
 
     // Create the draft and, if every signatory is already registered, flip it straight to
-    // READY_TO_DEPLOY in the same transaction — avoids a window where a crash between the
-    // two calls would leave the draft stuck in DRAFT_WAITING_SIGNERS despite being ready.
+    // READY_TO_DEPLOY in the same call — avoids a window where a crash between two separate
+    // calls would leave the draft stuck in DRAFT_WAITING_SIGNERS despite being ready. A single
+    // create() with a nested signatories write is already one atomic query on its own — no
+    // $transaction() wrapper needed, and that wrapper actively hurt here: Prisma's interactive
+    // transactions default to a 5s ceiling regardless of why they're slow, so under a slow/cold
+    // DB connection (observed in practice: 26s before the query even ran) the transaction was
+    // auto-closed by Prisma itself well before the underlying write could succeed, failing a
+    // save that a plain call — like every other Prisma call in this file — would have completed.
     const allRegistered = processedSignatories.every(s => s.isRegistered);
-    const contract = await prisma.$transaction(async (tx) => {
-        return tx.contractCache.create({
-            data: {
-                userId,
-                title,
-                ipfsHash: ipfsHash || null,
-                publicToken: generatePublicToken(),
-                status: allRegistered ? 'READY_TO_DEPLOY' : 'DRAFT_WAITING_SIGNERS',
-                metadata,
-                lastSync: new Date(),
-                signatories: {
-                    create: processedSignatories.map(s => ({
-                        email: s.email, name: s.name, role: s.role,
-                        walletAddress: s.walletAddress, isRegistered: s.isRegistered,
-                    })),
-                },
+    const contract = await prisma.contractCache.create({
+        data: {
+            userId,
+            title,
+            ipfsHash: ipfsHash || null,
+            publicToken: generatePublicToken(),
+            status: allRegistered ? 'READY_TO_DEPLOY' : 'DRAFT_WAITING_SIGNERS',
+            metadata,
+            lastSync: new Date(),
+            signatories: {
+                create: processedSignatories.map(s => ({
+                    email: s.email, name: s.name, role: s.role,
+                    walletAddress: s.walletAddress, isRegistered: s.isRegistered,
+                })),
             },
-            include: { signatories: true },
-        });
+        },
+        include: { signatories: true },
     });
 
     // Declare escrow terms if the creator asked for one. This only records intent — no
