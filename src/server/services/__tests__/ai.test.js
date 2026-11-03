@@ -337,6 +337,19 @@ describe('selfReviewAndCorrect + finalCoherenceCheck (relecture après rédactio
         expect(result.content).toContain('Texte du premier jet.');
     });
 
+    it("saute entièrement l'auto-relecture (audit, correction, relecture finale) quand skipSelfReview est demandé", async () => {
+        // Utilisé par le seul chemin où generateContract est attendu dans la même requête HTTP
+        // (repli local sans Background Function Netlify disponible — voir aiController) : la
+        // pipeline complète y bloquerait la réponse 80-150s+, donc ce chemin ne doit déclencher
+        // que l'appel de rédaction.
+        mockChatResponse('CONTRAT\n\nArticle 1 - Objet\n[[PARTIE_A_NOM]] et [[PARTIE_B_NOM]]. Texte du premier jet.');
+
+        const result = await aiService.generateContract('freelance', partyA, partyB, [], '', { skipSelfReview: true });
+
+        expect(mockCreate).toHaveBeenCalledTimes(1); // uniquement la rédaction
+        expect(result.content).toContain('Texte du premier jet.');
+    });
+
     it("corrige automatiquement le contrat quand l'audit interne relève un problème, avant de le renvoyer", async () => {
         mockChatResponse('CONTRAT\n\nArticle 1 - Objet\n[[PARTIE_A_NOM]] et [[PARTIE_B_NOM]]. Premier jet avec un défaut.'); // rédaction
         mockChatResponse('PROBLÈMES:\n- Absence de clause de résiliation\nSUGGESTIONS:\n'); // audit interne

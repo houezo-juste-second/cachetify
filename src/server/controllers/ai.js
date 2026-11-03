@@ -38,7 +38,13 @@ async function generateContract(user, body) {
     const triggered = await triggerBackgroundGeneration(job.id, { templateType, partyAData, partyBData, additionalClauses, context });
     if (!triggered) {
         try {
-            const result = await aiService.generateContract(templateType, partyAData, partyBData, additionalClauses, context);
+            // skipSelfReview: true uniquement ici — ce chemin attend generateContract dans la
+            // même requête HTTP (pas de Background Function en local), donc la pipeline
+            // complète (jusqu'à 4 appels Groq, 80-150s+) bloquerait la réponse. La Background
+            // Function de production, elle, appelle generateContract sans cette option : elle
+            // tourne en arrière-plan (jusqu'à 15 minutes), donc la durée ne coûte rien à
+            // l'utilisateur et la relecture complète reste appliquée.
+            const result = await aiService.generateContract(templateType, partyAData, partyBData, additionalClauses, context, { skipSelfReview: true });
             await prisma.aiGenerationJob.update({
                 where: { id: job.id },
                 data: { status: 'READY', resultContent: result.content, resultSuggestions: result.suggestions },

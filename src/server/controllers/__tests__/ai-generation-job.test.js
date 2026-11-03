@@ -41,7 +41,9 @@ describe('generateContract (démarrage du job)', () => {
         const result = await generateContract(USER, BODY);
 
         expect(result).toEqual({ jobId: 'job-1' });
-        expect(aiService.generateContract).toHaveBeenCalledWith('freelance', BODY.partyAData, BODY.partyBData, [], '');
+        // skipSelfReview: true — ce chemin attend generateContract dans la même requête HTTP
+        // (pas de Background Function en environnement de test), voir aiController.
+        expect(aiService.generateContract).toHaveBeenCalledWith('freelance', BODY.partyAData, BODY.partyBData, [], '', { skipSelfReview: true });
         expect(prisma.aiGenerationJob.update).toHaveBeenCalledWith({
             where: { id: 'job-1' },
             data: { status: 'READY', resultContent: 'Le contrat...', resultSuggestions: ['Article 1'] },

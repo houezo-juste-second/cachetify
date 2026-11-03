@@ -1,3 +1,4 @@
+import axios from 'axios';
 import apiClient, { handleApiError } from './client';
 
 // En production (fonctions serverless Netlify, plafonnées à 10-26s), la rédaction tourne en
@@ -12,10 +13,24 @@ const GENERATION_MAX_POLLS = 100; // ~5 minutes, au-delà des 150s+ déjà obser
 
 async function pollGenerationJob(jobId: string): Promise<{ contract: string; suggestions: string[] }> {
     for (let attempt = 0; attempt < GENERATION_MAX_POLLS; attempt++) {
-        const response = await apiClient.get(`/api/ai/generate-contract/status/${jobId}`);
-        const { status, contract, suggestions, error } = response.data;
-        if (status === 'READY') return { contract, suggestions };
-        if (status === 'FAILED') throw new Error(error || 'La génération du contrat a échoué.');
+        try {
+            // Timeout plus large que le défaut de 30s du client (voir client.ts) : une seule
+            // lecture de statut a déjà pris 29967ms en pratique (connexion Postgres managée
+            // encore froide juste après un redémarrage du serveur) — assez proche du défaut
+            // pour le dépasser selon le round-trip réseau. Un sondage qui échoue pour cette
+            // raison ne doit pas interrompre toute l'attente : le job continue de tourner côté
+            // serveur, donc on retente au prochain cycle plutôt que d'abandonner sur un simple
+            // incident réseau/DB transitoire (voir le catch ci-dessous).
+            const response = await apiClient.get(`/api/ai/generate-contract/status/${jobId}`, { timeout: 60000 });
+            const { status, contract, suggestions, error } = response.data;
+            if (status === 'READY') return { contract, suggestions };
+            if (status === 'FAILED') throw new Error(error || 'La génération du contrat a échoué.');
+        } catch (err) {
+            // Un vrai statut FAILED renvoyé par le backend n'est pas une erreur axios : on le
+            // laisse remonter immédiatement. Seule une erreur axios (timeout, réseau) est
+            // avalée ici pour retenter au prochain cycle.
+            if (!axios.isAxiosError(err)) throw err;
+        }
         await new Promise((resolve) => setTimeout(resolve, GENERATION_POLL_INTERVAL_MS));
     }
     throw new Error('La génération du contrat prend plus de temps que prévu. Réessayez plus tard.');

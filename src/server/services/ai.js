@@ -290,7 +290,15 @@ class AIService {
     }
 
     // ─── Génération d'un contrat complet ────────────────────────────────────────
-    async generateContract(templateType, partyAData, partyBData, additionalClauses, context) {
+    // skipSelfReview : le contrôleur le met à true sur le seul chemin où cet appel est
+    // attendu de façon synchrone dans la même requête HTTP (repli local sans Background
+    // Function Netlify disponible — voir aiController.generateContract). La pipeline complète
+    // (jusqu'à 4 appels Groq) y bloquerait la réponse 80 à 150s+, bien au-delà du confort
+    // d'attente, alors qu'elle ne coûte rien à l'utilisateur dans la Background Function de
+    // production (jusqu'à 15 minutes, interrogée en arrière-plan). Le premier jet seul reste
+    // nettement plus rapide ; les boutons « Auditer » / « Corriger automatiquement » restent
+    // disponibles à la demande pour la même relecture.
+    async generateContract(templateType, partyAData, partyBData, additionalClauses, context, { skipSelfReview = false } = {}) {
         try {
             const { masked: maskedA, entries: entriesA } = this.maskPartyData(partyAData, 'PARTIE_A');
             const { masked: maskedB, entries: entriesB } = this.maskPartyData(partyBData, 'PARTIE_B');
@@ -339,18 +347,21 @@ class AIService {
                 rawContent = await this._chat(draftMessages, { temperature: 0.2, max_tokens: 6000 });
             }
 
-            const { content: correctedContent, hadIssues } = await this.selfReviewAndCorrect(rawContent, templateType);
-            // La relecture finale de cohérence est un appel Groq à part entière (prompt ~=
-            // le contrat entier) ; quand l'auto-relecture n'a rien trouvé à corriger, le
-            // premier jet est déjà passé par un modèle à temperature 0.2 une seule fois et n'a
-            // aucune raison d'être systématiquement plus incohérent qu'une version "corrigée"
-            // qui, elle, aurait justifié cette seconde passe. On ne la lance donc que si
-            // l'auto-relecture a effectivement modifié le contrat — ce qui réduit le nombre
-            // d'appels Groq (donc le coût en tokens/jour) sans l'appliquer sur un texte où rien
-            // n'a changé.
-            const reviewedContent = hadIssues
-                ? await this.finalCoherenceCheck(correctedContent, templateType)
-                : correctedContent;
+            let reviewedContent = rawContent;
+            if (!skipSelfReview) {
+                const { content: correctedContent, hadIssues } = await this.selfReviewAndCorrect(rawContent, templateType);
+                // La relecture finale de cohérence est un appel Groq à part entière (prompt ~=
+                // le contrat entier) ; quand l'auto-relecture n'a rien trouvé à corriger, le
+                // premier jet est déjà passé par un modèle à temperature 0.2 une seule fois et n'a
+                // aucune raison d'être systématiquement plus incohérent qu'une version "corrigée"
+                // qui, elle, aurait justifié cette seconde passe. On ne la lance donc que si
+                // l'auto-relecture a effectivement modifié le contrat — ce qui réduit le nombre
+                // d'appels Groq (donc le coût en tokens/jour) sans l'appliquer sur un texte où rien
+                // n'a changé.
+                reviewedContent = hadIssues
+                    ? await this.finalCoherenceCheck(correctedContent, templateType)
+                    : correctedContent;
+            }
 
             const content = this.stripStrayMaskMarkers(this.unmaskText(reviewedContent, maskEntries), templateType);
             const suggestions = this.extractClauseSuggestions(content);
