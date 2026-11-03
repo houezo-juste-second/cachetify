@@ -343,7 +343,7 @@ class BlockchainSyncService {
             throw new BadRequestError('Invalid transaction hash');
         }
 
-        const receipt = await this.provider.getTransactionReceipt(transactionHash);
+        const receipt = await this.getReceiptWithRetry(transactionHash);
         if (!receipt) {
             throw new NotFoundError('Transaction not found or not yet mined');
         }
@@ -391,6 +391,25 @@ class BlockchainSyncService {
         // persist contractId onto the existing draft row, then call syncContract() themselves.
 
         return { contractId: parseInt(contractId, 10), creatorAddress };
+    }
+
+    /**
+     * The client now hands off a transaction hash it broadcast but could not itself confirm
+     * (its own RPC connection timed out or was flaky) instead of discarding it — see
+     * useContract.ts. A single immediate getTransactionReceipt() right after that handoff can
+     * still race the block that mines it, so this retries a few times over a short window
+     * before giving up: long enough to absorb that race, short enough to stay well under this
+     * route's own timeout budget (the client allows 60s for the whole call).
+     */
+    async getReceiptWithRetry(transactionHash, attempts = 5, delayMs = 2000) {
+        for (let i = 0; i < attempts; i++) {
+            const receipt = await this.provider.getTransactionReceipt(transactionHash);
+            if (receipt) return receipt;
+            if (i < attempts - 1) {
+                await new Promise((resolve) => setTimeout(resolve, delayMs));
+            }
+        }
+        return null;
     }
 
     mapContractStatus(blockchainStatus) {

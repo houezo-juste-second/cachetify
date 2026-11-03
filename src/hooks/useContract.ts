@@ -82,9 +82,25 @@ export function useContract() {
             ]);
 
             const txResponse = await sendTransaction(contractManagerAddress, data);
-            
+
             // Note: with Privy we just get the tx hash back, we need to wait for it using a standard provider
-            const receipt = await waitForTransactionWithTimeout(signer.provider, txResponse.hash);
+            let receipt: ethers.TransactionReceipt | null;
+            try {
+                receipt = await waitForTransactionWithTimeout(signer.provider, txResponse.hash);
+            } catch (waitError: any) {
+                // The transaction was already broadcast (txResponse.hash exists) by the time this
+                // failed — it is not reversible by giving up on it here. Previously this threw,
+                // deployDraftContract() never received a transactionHash, and markDraftDeployed()
+                // (the only code that marks a draft deployed) was never called — permanently
+                // stranding the draft at READY_TO_DEPLOY/DRAFT_WAITING_SIGNERS even when the
+                // transaction went on to succeed on-chain, exactly as this timeout's own message
+                // warns. The backend verifies this same hash independently (verifyDeploymentTx,
+                // via its own RPC connection), so hand it off instead of discarding it.
+                console.warn('Could not confirm transaction locally; handing off to backend verification:', waitError);
+                toast.info(TX_CONFIRMATION_TIMEOUT_MESSAGE);
+                return { id: undefined, transactionHash: txResponse.hash };
+            }
+
             if (!receipt || receipt.status === 0) {
                  throw new Error("Transaction failed on chain");
             }
