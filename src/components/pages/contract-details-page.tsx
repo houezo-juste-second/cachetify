@@ -36,6 +36,7 @@ import {
   PauseCircle,
   QrCode,
   Lock,
+  PenLine,
 } from "lucide-react"
 import Link from "next/link"
 import { KycSignatureModal } from "@/components/contract/kyc-signature-modal"
@@ -211,11 +212,10 @@ export function ContractDetailsPage({ id, created }: ContractDetailsPageProps) {
 
   // `silent` skips the full-page loading state used for the initial load. Without it, ANY
   // refresh (e.g. right after signing) flips `loading` true, which unmounts the entire page
-  // tree — including KycSignatureModal, wiping its "done" success-screen state. Since nothing
-  // resets `showKycModal` to false on a successful sign (the user is meant to close it
-  // themselves off the success screen), remounting the modal open-but-freshly-reset made it
-  // look like it "reopened to start signing again" right after a signature had just gone
-  // through — this is what that bug actually was.
+  // tree — including KycSignatureModal, which is still mounted and showing "Signature en
+  // cours..." at the exact moment this runs (handleSign awaits this fetch before the modal
+  // closes itself). Unmounting it mid-flight would yank the modal out from under the user
+  // before the success toast ever has a chance to fire.
   const fetchDetails = async (opts: { silent?: boolean } = {}) => {
     try {
       if (!opts.silent) setLoading(true)
@@ -291,7 +291,7 @@ export function ContractDetailsPage({ id, created }: ContractDetailsPageProps) {
     // inside ethers trying to encode it as a uint256 ("invalid BigNumberish string"),
     // surfacing only as a raw ethers error with no clear success/failure message.
     if (!contract?.contractId) {
-      setError("Ce contrat n'est pas encore déployé sur la blockchain — impossible de signer.")
+      setError("Ce contrat n'est pas encore en ligne sur la blockchain — impossible de signer.")
       return
     }
     // signContract() already surfaces its own toast + `error` state on failure (see
@@ -332,22 +332,37 @@ export function ContractDetailsPage({ id, created }: ContractDetailsPageProps) {
     (s: any) => s.email?.toLowerCase() === user.email.toLowerCase()
   );
 
-  const handleDeployDraft = async (signatureImage?: string) => {
+  const handleDeployDraft = async (signatureImage?: string): Promise<string | void> => {
     if (!contract || !isConnected) return;
+    // DeploySignatureCard shows its own "Envoi en cours..." state for this whole call when
+    // the creator signs — setting the page-level loading flag too would replace the entire
+    // page, modal included (see `if (loading) return <Spinner/>` above), with a bare spinner
+    // for the full deployment duration, hiding the modal mid-submission. Only the plain
+    // "Déployer" button (no modal, no signature required) still needs this page-level spinner.
+    const showPageSpinner = !signatureImage;
     try {
-      setLoading(true);
+      if (showPageSpinner) setLoading(true);
       const { contractId } = await deployDraftContract(contract as any, createContract, contractsApi.markDraftDeployed, account);
       if (signatureImage) {
         await contractsApi.saveSignatureImage(String(contractId), signatureImage).catch((err) => {
           console.warn('Failed to save signature image (deployment itself already succeeded on-chain):', err)
         });
+        // Retournée à DeploySignatureCard, qui la repasse telle quelle à onDone juste après —
+        // voir le commentaire sur DeploySignatureCardProps.onConfirm pour pourquoi ça ne
+        // transite plus par un state (setPendingDeployRedirect) de ce composant.
+        return `/contract-details?id=${contractId}`;
       }
       // Query-param route (see app/contract-details/page.tsx) — there is no
       // /contract-details/[id] path route, so a path-segment URL here would 404.
       window.location.href = `/contract-details?id=${contractId}`;
     } catch(err: any) {
-      setError("Erreur lors du déploiement : " + (err.message || "Erreur inconnue"));
-      setLoading(false);
+      setError("Erreur lors de la mise en ligne : " + (err.message || "Erreur inconnue"));
+      if (showPageSpinner) setLoading(false);
+      // Relancée pour que DeploySignatureCard (qui attend cette promesse dans son onConfirm)
+      // sache que ça a échoué et n'affiche pas son écran "signé avec succès" sur un échec —
+      // avant ce rethrow, ce catch avalait l'erreur et la carte croyait que tout s'était bien
+      // passé, montrant une fausse confirmation au-dessus de ce même message d'erreur.
+      throw err;
     }
   }
 
@@ -485,7 +500,7 @@ export function ContractDetailsPage({ id, created }: ContractDetailsPageProps) {
       case 'DRAFT_WAITING_SIGNERS':
         return <Badge className="bg-orange-500/10 text-orange-500 border-orange-500/20">En attente d'inscriptions</Badge>
       case 'READY_TO_DEPLOY':
-        return <Badge className="bg-blue-500/10 text-blue-500 border-blue-500/20">Prêt à être déployé</Badge>
+        return <Badge className="bg-blue-500/10 text-blue-500 border-blue-500/20">Prêt à être mis en ligne</Badge>
       case 'COMPLETED':
         return <Badge className="bg-green-500/10 text-green-500 border-green-500/20">Terminé</Badge>
       case 'CANCELLED':
@@ -648,7 +663,7 @@ export function ContractDetailsPage({ id, created }: ContractDetailsPageProps) {
                 </span>
                 <span className="flex items-center gap-1">
                   <FileText className="w-4 h-4" />
-                  {contract.contractId ? `ID Blockchain #${contract.contractId}` : "Brouillon (non déployé)"}
+                  {contract.contractId ? `ID Blockchain #${contract.contractId}` : "Brouillon (pas encore en ligne)"}
                 </span>
                 {signerRows.length > 0 && (
                   <span className="flex items-center gap-1">
@@ -916,11 +931,18 @@ export function ContractDetailsPage({ id, created }: ContractDetailsPageProps) {
           )}
 
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-            {/* Main Content: Document Preview */}
-            <div className="lg:col-span-2 space-y-6">
+            {/* Main Content: Document Preview — min-w-0 : sans ça, un enfant de grille garde sa
+                largeur "préférée" (ici poussée par max-w-[800px] plus bas) comme largeur
+                minimale implicite et refuse de rétrécir sous elle, forçant toute la page en
+                défilement horizontal sur un écran étroit (constaté à 412px de large). */}
+            <div className="lg:col-span-2 space-y-6 min-w-0">
               <Card className="p-0 overflow-hidden shadow-lg border-none bg-white">
-                {/* Document toolbar */}
-                <div className="p-3 bg-gray-50 border-b flex items-center justify-between">
+                {/* Document toolbar — flex-wrap sur les deux niveaux : à 412px de large (voir
+                    SignatureCapture et compagnie), les points + le libellé + les 3 badges ne
+                    tiennent jamais sur une seule ligne sans enrouler, et un flex sans wrap ici
+                    forçait toute la page en défilement horizontal (constaté : la Card n'a pas
+                    d'overflow-x-hidden, donc une ligne trop large pousse tout l'ancêtre). */}
+                <div className="p-3 bg-gray-50 border-b flex items-center justify-between flex-wrap gap-2">
                   <div className="flex items-center gap-2">
                     <div className="flex gap-1.5">
                       <div className="w-3 h-3 rounded-full bg-red-400" />
@@ -929,7 +951,7 @@ export function ContractDetailsPage({ id, created }: ContractDetailsPageProps) {
                     </div>
                     <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground ml-2">Document Officiel — Cachetify</span>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 flex-wrap">
                     {!contract.metadata?.isExternalPdf && <AiBadge />}
                     <span className="text-[10px] text-muted-foreground">PDF certifié blockchain</span>
                     {/* Previously this verification link existed only inside a downloaded PDF
@@ -1016,6 +1038,30 @@ export function ContractDetailsPage({ id, created }: ContractDetailsPageProps) {
                   </div>
                 )}
               </Card>
+
+              {/* Signatures manuscrites dessinées à l'écran, affichées sur le document lui-même
+                  (pas seulement en vignette dans la carte Signataires de la colonne de droite) —
+                  avec le nom complet de chaque signataire ayant effectivement signé, comme dans
+                  le certificat PDF téléchargeable (voir pdfGenerator.ts). */}
+              {signerRows.some((s) => s.hasSigned && s.signatureImage) && (
+                <Card className="p-6">
+                  <h3 className="font-bold flex items-center gap-2 mb-4">
+                    <PenLine className="w-5 h-5 text-primary" />
+                    Signatures
+                  </h3>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
+                    {signerRows.filter((s) => s.hasSigned && s.signatureImage).map((s) => (
+                      <div key={s.key} className="rounded-lg border bg-muted/20 p-3 flex flex-col items-center text-center">
+                        <div className="w-full h-16 rounded-md border border-border/60 bg-white flex items-center justify-center overflow-hidden mb-2">
+                          <img src={s.signatureImage!} alt={`Signature de ${s.name}`} className="max-w-full max-h-full object-contain" />
+                        </div>
+                        <p className="text-xs font-bold truncate w-full" title={s.name}>{s.name}</p>
+                        <p className="text-[10px] text-muted-foreground uppercase tracking-wide">{roleLabel(s.role)}</p>
+                      </div>
+                    ))}
+                  </div>
+                </Card>
+              )}
             </div>
 
             {/* Sidebar: Metadata & Signers */}
@@ -1053,7 +1099,7 @@ export function ContractDetailsPage({ id, created }: ContractDetailsPageProps) {
                       const statusLabel = signer.hasSigned
                         ? "Signé"
                         : signer.isRegistered
-                          ? (isDeployed ? "En attente de signature" : "Inscrit — en attente du déploiement")
+                          ? (isDeployed ? "En attente de signature" : "Inscrit — en attente de la mise en ligne")
                           : "En attente d'inscription"
                       const statusColor = signer.hasSigned
                         ? "text-green-600"
@@ -1283,20 +1329,16 @@ export function ContractDetailsPage({ id, created }: ContractDetailsPageProps) {
           signerEmail={contract.metadata?.signers?.find((s: any) => s.address?.toLowerCase() === account?.toLowerCase())?.email}
           country={contract.metadata?.country}
           customLegalBasis={contract.metadata?.customLegalBasis}
-          documentType={contract.metadata?.type || "Contrat"}
-          reference={contract.reference}
-          createdAt={contract.createdAt}
-          partyNames={[contract.metadata?.parties?.partyA?.name, contract.metadata?.parties?.partyB?.name]}
-          downloadUrl={contract.ipfsHash ? ipfsApi.getDownloadUrl(contract.ipfsHash) : undefined}
         />
       )}
 
       <DeploySignatureCard
         open={showDeploySignature}
         onClose={() => setShowDeploySignature(false)}
-        onConfirm={async (signatureImage) => {
-          await handleDeployDraft(signatureImage);
-          setShowDeploySignature(false);
+        onConfirm={handleDeployDraft}
+        onDone={(redirectUrl) => {
+          setShowDeploySignature(false)
+          if (redirectUrl) window.location.href = redirectUrl
         }}
       />
 

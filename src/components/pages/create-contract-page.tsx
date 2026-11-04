@@ -846,7 +846,7 @@ export function CreateContractPage({ template }: CreateContractPageProps = {}) {
     (s: any) => s.email?.toLowerCase() === user.email.toLowerCase()
   );
 
-  const handleDeployNow = async (signatureImage?: string) => {
+  const handleDeployNow = async (signatureImage?: string): Promise<string | void> => {
     if (!readyToDeployDraft || !isConnected) return;
     setIsDeploying(true);
     setError(null);
@@ -859,11 +859,21 @@ export function CreateContractPage({ template }: CreateContractPageProps = {}) {
         await contractsApi.saveSignatureImage(String(contractId), signatureImage).catch((err) => {
           console.warn('Failed to save signature image (deployment itself already succeeded on-chain):', err)
         });
+        // Retournée à DeploySignatureCard, qui la repasse telle quelle à onDone juste après —
+        // voir le commentaire sur DeploySignatureCardProps.onConfirm pour pourquoi ça ne
+        // transite plus par un state (setPendingDeployRedirect) de ce composant.
+        setIsDeploying(false);
+        return `/contract-details?id=${contractId}`;
       }
       window.location.href = `/contract-details?id=${contractId}`;
     } catch (err: any) {
-      setError("Erreur lors du déploiement : " + (err.message || "Erreur inconnue"));
+      setError("Erreur lors de la mise en ligne : " + (err.message || "Erreur inconnue"));
       setIsDeploying(false);
+      // Relancée pour que DeploySignatureCard (qui attend cette promesse dans son onConfirm)
+      // sache que ça a échoué et n'affiche pas son écran "signé avec succès" sur un échec —
+      // avant ce rethrow, ce catch avalait l'erreur et la carte croyait que tout s'était bien
+      // passé, montrant une fausse confirmation au-dessus de ce même message d'erreur.
+      throw err;
     }
   };
 
@@ -909,7 +919,13 @@ export function CreateContractPage({ template }: CreateContractPageProps = {}) {
 
         {/* Progress Steps */}
         <div className="mb-8">
-          <div className="flex items-center justify-center gap-4 max-w-4xl mx-auto">
+          {/* gap-1 sm:gap-4 + connecteurs rétrécis ci-dessous : 4 étapes avec des connecteurs
+              de largeur fixe (w-24 = 96px chacun) ne tiennent jamais sur un écran de 412px de
+              large — constaté : ~500px de contenu pour 389px de place, défilement horizontal
+              forcé sur toute la page (même mécanisme qu'ailleurs sur cette page : un parent
+              flex sans possibilité de rétrécir pousse tout son ancêtre commun plus large que
+              l'écran). */}
+          <div className="flex items-center justify-center gap-1 sm:gap-4 max-w-4xl mx-auto">
             {/* The "PDF importé" path never visits step 3 (Aperçu & Édition) — hide that node
                 rather than showing a step that will never light up as active. */}
             {steps.filter((s) => !(selectedTemplate === "pdf_upload" && s.number === 3)).map((step, index, arr) => (
@@ -931,7 +947,7 @@ export function CreateContractPage({ template }: CreateContractPageProps = {}) {
                   </p>
                 </div>
                 {index < arr.length - 1 && (
-                  <div className={`w-24 h-0.5 mx-2 mb-6 transition-colors ${currentStep > step.number ? "bg-green-500" : "bg-muted"}`} />
+                  <div className={`w-4 sm:w-12 md:w-24 h-0.5 mx-1 sm:mx-2 mb-6 transition-colors ${currentStep > step.number ? "bg-green-500" : "bg-muted"}`} />
                 )}
               </div>
             ))}
@@ -1829,15 +1845,15 @@ export function CreateContractPage({ template }: CreateContractPageProps = {}) {
               </div>
               <h2 className="font-bold text-xl mb-2">Brouillon enregistré — tous vos signataires ont déjà un compte</h2>
               <p className="text-muted-foreground max-w-md mx-auto mb-8">
-                Rien ne bloque plus ce contrat. Vous pouvez le déployer sur la blockchain dès maintenant pour lancer les signatures, ou le faire plus tard depuis la page du contrat.
+                Rien ne bloque plus ce contrat. Vous pouvez le mettre en ligne sur la blockchain dès maintenant pour lancer les signatures, ou le faire plus tard depuis la page du contrat.
               </p>
               <p className="text-xs text-muted-foreground max-w-md mx-auto mb-6 flex items-center justify-center gap-1.5">
                 <Shield className="w-3.5 h-3.5 shrink-0" />
-                Le déploiement est immédiat et irréversible : le contrat sera ancré de façon permanente sur la blockchain.
+                La mise en ligne est immédiate et irréversible : le contrat sera ancré de façon permanente sur la blockchain.
               </p>
               {!isConnected && (
                 <p className="text-sm text-[#FFC107] mb-4 flex items-center justify-center gap-2">
-                  <AlertCircle className="w-4 h-4" /> Connectez votre portefeuille pour déployer maintenant.
+                  <AlertCircle className="w-4 h-4" /> Connectez votre portefeuille pour le mettre en ligne maintenant.
                 </p>
               )}
               <div className="flex items-center justify-center gap-3">
@@ -1869,9 +1885,10 @@ export function CreateContractPage({ template }: CreateContractPageProps = {}) {
           <DeploySignatureCard
             open={showDeploySignature}
             onClose={() => setShowDeploySignature(false)}
-            onConfirm={async (signatureImage) => {
-              await handleDeployNow(signatureImage);
-              setShowDeploySignature(false);
+            onConfirm={handleDeployNow}
+            onDone={(redirectUrl) => {
+              setShowDeploySignature(false)
+              if (redirectUrl) window.location.href = redirectUrl
             }}
           />
 
@@ -2066,7 +2083,7 @@ export function CreateContractPage({ template }: CreateContractPageProps = {}) {
                     )}
                   </Button>
                   <p className="text-[11px] text-muted-foreground max-w-xs text-right">
-                    Cette étape ne signe ni ne déploie rien — le déploiement sur la blockchain puis la signature de chaque partie restent à faire ensuite.
+                    Cette étape ne signe ni ne met rien en ligne — la mise en ligne sur la blockchain puis la signature de chaque partie restent à faire ensuite.
                   </p>
                 </div>
               </div>
