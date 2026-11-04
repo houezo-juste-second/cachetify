@@ -310,41 +310,13 @@ export async function buildCertificatePdfBytes(data: PDFData): Promise<{ bytes: 
 
     yPos += 10;
 
-    // 5. Security Footer
-    checkPageBreak(60);
+    // 5. Footer — just the QR code, no "certificat d'intégrité numérique" wording (hash,
+    // blockchain anchor, timestamp): that technical detail lives in the on-screen "Détails
+    // Blockchain" card instead, not on the certificate itself.
+    checkPageBreak(45);
     doc.setDrawColor(200, 200, 200);
     doc.line(margin, yPos, pageWidth - margin, yPos);
-    yPos += 8;
-
-    addText("CERTIFICAT D'INTÉGRITÉ NUMÉRIQUE", 8, true, [130, 130, 130]);
-    yPos += 1;
-    // The hash is a single long unbroken token — exactly the case addText's
-    // breakLongTokens() exists for; a raw doc.text() call here (the previous code) had no
-    // width constraint at all and ran straight off the page edge.
-    //
-    // Toujours la vraie empreinte SHA-256 du fichier (jamais notre référence de stockage
-    // interne), qu'il soit importé ou rédigé par l'IA — c'est cette même valeur que la page
-    // publique de vérification compare avec le fichier déposé par un tiers.
-    addText(`Empreinte SHA-256 : ${data.sha256Hash}`, 8, false, [130, 130, 130]);
-    if (data.contractId) {
-        addText(`Ancrage Blockchain : Polygon Amoy (ID: ${data.contractId})`, 8, false, [130, 130, 130]);
-    } else {
-        addText(`Ancrage Blockchain : En attente de déploiement`, 8, false, [130, 130, 130]);
-    }
-    addText(`Horodatage : ${new Date(data.createdAt).toLocaleString('fr-FR')}`, 8, false, [130, 130, 130]);
-    yPos += 3;
-    // Precisely what the blockchain transaction proves, spelled out rather than left
-    // implicit — it attests which wallet transacted and when, not a cryptographic signature
-    // of the document's content by that wallet; content integrity is what the fingerprint
-    // above, ancrée sur la blockchain, établit.
-    addText("Portée de la preuve : la transaction blockchain atteste qu'un portefeuille identifié a validé ce contrat à l'horodatage indiqué. L'intégrité du contenu repose sur l'empreinte ci-dessus, elle-même inscrite sur la blockchain.", 7, false, [150, 150, 150]);
-    yPos += 4;
-    // Factually true only for an AI-generated contract — an imported document was never
-    // drafted by the platform's AI, saying otherwise here would be a false statement on a
-    // legal certificate.
-    if (!data.isExternalPdf) {
-        addText("Ce contrat a été rédigé avec l'assistance d'une intelligence artificielle. Il ne constitue pas un avis juridique.", 7, false, [150, 150, 150]);
-    }
+    yPos += 10;
 
     // QR Code — points to the public, unauthenticated verification page (no Cachetify
     // account needed to scan and confirm this certificate), not the private contract page.
@@ -353,10 +325,14 @@ export async function buildCertificatePdfBytes(data: PDFData): Promise<{ bytes: 
     try {
         const verifyUrl = `${window.location.origin}/verify/${data.publicToken || data.contractId || data.draftId}`;
         const qrDataUrl = await QRCode.toDataURL(verifyUrl, { margin: 1, width: 80 });
-        doc.addImage(qrDataUrl, "PNG", pageWidth - margin - 28, yPos - 16, 28, 28);
+        doc.addImage(qrDataUrl, "PNG", pageWidth - margin - 28, yPos, 28, 28);
     } catch (e) {
         console.error("Failed to generate QR code", e);
     }
+    // Below the QR's own reserved height, not beside it — a full-width caption at the QR's
+    // y-position would run straight under the image instead of next to it.
+    yPos += 32;
+    addText("Scannez pour vérifier l'authenticité de ce contrat.", 7, false, [150, 150, 150]);
 
     // Rebuilt from its actual parts (type, every signatory, creation date, reference) rather
     // than reusing the on-screen `title` verbatim — see buildContractFileBaseName. The
