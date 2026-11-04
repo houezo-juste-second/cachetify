@@ -15,18 +15,17 @@ function hasEmbeddedDigitalSignature(buffer) {
     return /\/ByteRange/.test(raw) && /\/(Sig|DocTimeStamp)\b/.test(raw);
 }
 
-// Les fonctions serverless Netlify ont un plafond d'exécution dur (10 à 26s selon le forfait —
-// "Request failed with status code 502" constaté en pratique le 1er novembre 2026 dès que la
-// pipeline dépassait ce plafond), bien en dessous des 150s+ que peut prendre la pipeline
-// complète (jusqu'à 4 appels Groq successifs). La rédaction tourne donc dans une Background
-// Function Netlify (jusqu'à 15 minutes) quand c'est possible — cette fonction crée juste la
-// ligne de suivi et déclenche ce travail, sans jamais l'attendre elle-même.
-//
-// Hors d'un environnement Netlify (développement local avec `next dev`, qui ne sert aucune
-// route /.netlify/functions/*), triggerBackgroundGeneration renvoie false et on fait le
-// travail directement ici, en l'attendant avant de répondre — le job sert alors seulement à
-// donner à l'appelant le même format de réponse (un identifiant à interroger) dans les deux
-// cas, pour qu'un seul chemin de code existe côté client.
+// La Background Function (triggerBackgroundGeneration ci-dessous, toujours définie plus bas
+// mais volontairement plus appelée) visait à faire tourner la pipeline complète (jusqu'à 4
+// appels Groq, 80-150s+) hors du plafond d'exécution des fonctions serverless classiques.
+// Constaté en production (site existant, redéployé le 4 novembre 2026) : le job reste bloqué
+// en PENDING indéfiniment au lieu d'aboutir — la Background Function ne termine jamais
+// visiblement côté utilisateur, pour une raison non confirmée (forfait Netlify sans Background
+// Functions, ou autre). Décision : toujours utiliser le chemin synchrone à un seul appel Groq
+// (skipSelfReview), le même qu'en local, plutôt que de dépendre d'un mécanisme qui ne s'est pas
+// montré fiable sur ce déploiement — la fiabilité prime sur la relecture multi-passes pour la
+// soutenance. Pour revenir en arrière une fois la cause confirmée : décommenter l'appel à
+// triggerBackgroundGeneration ci-dessous.
 async function generateContract(user, body) {
     const { templateType, partyAData, partyBData, additionalClauses, context } = body;
     if (!templateType || !partyAData || !partyBData) {
@@ -35,15 +34,13 @@ async function generateContract(user, body) {
 
     const job = await prisma.aiGenerationJob.create({ data: { userId: user.userId } });
 
-    const triggered = await triggerBackgroundGeneration(job.id, { templateType, partyAData, partyBData, additionalClauses, context });
+    // const triggered = await triggerBackgroundGeneration(job.id, { templateType, partyAData, partyBData, additionalClauses, context });
+    const triggered = false;
     if (!triggered) {
         try {
-            // skipSelfReview: true uniquement ici — ce chemin attend generateContract dans la
-            // même requête HTTP (pas de Background Function en local), donc la pipeline
-            // complète (jusqu'à 4 appels Groq, 80-150s+) bloquerait la réponse. La Background
-            // Function de production, elle, appelle generateContract sans cette option : elle
-            // tourne en arrière-plan (jusqu'à 15 minutes), donc la durée ne coûte rien à
-            // l'utilisateur et la relecture complète reste appliquée.
+            // skipSelfReview: true — un seul appel Groq (rédaction seule), ~10-15s, identique
+            // au chemin local. Les boutons « Auditer » / « Corriger automatiquement » restent
+            // disponibles à la demande pour qui veut quand même la relecture.
             const result = await aiService.generateContract(templateType, partyAData, partyBData, additionalClauses, context, { skipSelfReview: true });
             await prisma.aiGenerationJob.update({
                 where: { id: job.id },

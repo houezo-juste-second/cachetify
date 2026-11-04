@@ -67,32 +67,27 @@ describe('generateContract (démarrage du job)', () => {
         });
     });
 
-    it("en environnement Netlify (process.env.URL défini), déclenche la Background Function et ne fait pas la rédaction elle-même", async () => {
+    it("en environnement Netlify (process.env.URL défini), fait quand même la rédaction directement plutôt que de déclencher la Background Function", async () => {
+        // La Background Function reste définie (triggerBackgroundGeneration plus bas) mais
+        // n'est plus appelée depuis generateContract — constaté en production sur le site
+        // existant : le job restait bloqué en PENDING indéfiniment sans jamais aboutir. Le
+        // chemin synchrone à un seul appel Groq (skipSelfReview), identique au local, est donc
+        // utilisé dans tous les cas pour l'instant, qu'un environnement Netlify soit détecté ou
+        // non — voir le commentaire sur generateContract.
         process.env.URL = 'https://cachetify.netlify.app';
         prisma.aiGenerationJob.create.mockResolvedValue({ id: 'job-3' });
         global.fetch = jest.fn().mockResolvedValue({ ok: true });
+        aiService.generateContract.mockResolvedValue({ content: 'Le contrat...', suggestions: ['Article 1'] });
 
         const result = await generateContract(USER, BODY);
 
         expect(result).toEqual({ jobId: 'job-3' });
-        expect(global.fetch).toHaveBeenCalledWith(
-            'https://cachetify.netlify.app/.netlify/functions/generate-contract-background',
-            expect.objectContaining({ method: 'POST' })
-        );
-        expect(aiService.generateContract).not.toHaveBeenCalled();
-        expect(prisma.aiGenerationJob.update).not.toHaveBeenCalled();
-    });
-
-    it("si le déclenchement de la Background Function échoue (réseau), retombe sur l'exécution directe", async () => {
-        process.env.URL = 'https://cachetify.netlify.app';
-        prisma.aiGenerationJob.create.mockResolvedValue({ id: 'job-4' });
-        global.fetch = jest.fn().mockRejectedValue(new Error('network error'));
-        aiService.generateContract.mockResolvedValue({ content: 'Contrat de repli', suggestions: [] });
-
-        const result = await generateContract(USER, BODY);
-
-        expect(result).toEqual({ jobId: 'job-4' });
-        expect(aiService.generateContract).toHaveBeenCalled();
+        expect(global.fetch).not.toHaveBeenCalled();
+        expect(aiService.generateContract).toHaveBeenCalledWith('freelance', BODY.partyAData, BODY.partyBData, [], '', { skipSelfReview: true });
+        expect(prisma.aiGenerationJob.update).toHaveBeenCalledWith({
+            where: { id: 'job-3' },
+            data: { status: 'READY', resultContent: 'Le contrat...', resultSuggestions: ['Article 1'] },
+        });
     });
 });
 
