@@ -1,6 +1,7 @@
 "use client"
 
 import { useState, useEffect, useRef } from "react"
+import { toast } from "sonner"
 import {
   Dialog,
   DialogContent,
@@ -13,14 +14,10 @@ import {
   ShieldCheck,
   PenLine,
   ChevronDown,
-  AlertTriangle,
   Loader2,
-  CheckCircle2,
-  Download,
 } from "lucide-react"
 import { signatureLegalBasisClause } from "@/lib/contract-templates"
-import { computeSHA256, computeRemoteFileSHA256, downloadTextForVerification } from "@/lib/utils/hash"
-import { buildContractFileBaseName } from "@/lib/utils/contractNaming"
+import { computeSHA256, computeRemoteFileSHA256 } from "@/lib/utils/hash"
 import { SignatureCapture, type SignatureCaptureHandle } from "@/components/contract/signature-capture"
 
 interface KycSignatureModalProps {
@@ -48,18 +45,6 @@ interface KycSignatureModalProps {
   /** Free-text legal basis entered by the creator when `country` isn't one of the mapped
    *  ones — see `signatureLegalBasisClause`. */
   customLegalBasis?: string
-  /** These four, together, let the success screen offer the exact same "document à
-   *  conserver pour la vérification" download already on the contract details page —
-   *  building the same file name (buildContractFileBaseName) instead of a different one,
-   *  and, for an import, forcing a real download (?download=1) rather than the `ipfsUrl`
-   *  above, which only ever opens inline. Right after signing is the moment this file
-   *  matters most — most people close this modal and never come back to the details page. */
-  documentType?: string
-  reference?: number
-  createdAt?: string
-  partyNames?: (string | undefined)[]
-  /** Only meaningful for an imported PDF (isImportedPdf) — see ipfsApi.getDownloadUrl. */
-  downloadUrl?: string
 }
 
 export function KycSignatureModal({
@@ -75,17 +60,11 @@ export function KycSignatureModal({
   signerEmail,
   country,
   customLegalBasis,
-  documentType,
-  reference,
-  createdAt,
-  partyNames,
-  downloadUrl,
 }: KycSignatureModalProps) {
   const [agreed, setAgreed] = useState(false)
   const [signatureEmpty, setSignatureEmpty] = useState(true)
   const signatureRef = useRef<SignatureCaptureHandle>(null)
   const [signing, setSigning] = useState(false)
-  const [done, setDone] = useState(false)
   const [calculatedHash, setCalculatedHash] = useState<string>("")
   const isImportedPdf = contractContent === "CONTRAT_PDF_EXTERNE"
   // Only meaningful for an imported PDF: re-fetched and re-hashed from the gateway, not
@@ -134,7 +113,14 @@ export function KycSignatureModal({
     try {
       setSigning(true)
       await onConfirm(signatureImage)
-      setDone(true)
+      // Fermeture immédiate au lieu d'un écran "signé avec succès" à fermer soi-même — ce
+      // dernier restait affiché indéfiniment en pratique, donnant l'impression que rien ne
+      // se passait tant qu'on n'actualisait pas la page à la main. Le contrat sous-jacent
+      // est déjà à jour à ce stade (onConfirm a attendu la re-synchro on-chain).
+      toast.success("Contrat signé avec succès !", {
+        description: "Votre signature a été enregistrée sur la blockchain.",
+      })
+      handleClose()
     } catch {
       // error handled upstream
     } finally {
@@ -148,15 +134,15 @@ export function KycSignatureModal({
     signatureRef.current?.clear()
     setSignatureEmpty(true)
     setSigning(false)
-    setDone(false)
     onClose()
   }
 
   return (
     <Dialog open={open} onOpenChange={handleClose}>
-      <DialogContent className="max-w-lg p-0 overflow-hidden rounded-2xl border border-border/50 shadow-2xl">
-        {/* Header gradient */}
-        <div className="bg-gradient-to-br from-primary/10 via-primary/5 to-transparent px-8 pt-8 pb-6 border-b border-border/30">
+      <DialogContent className="max-w-lg p-0 overflow-hidden rounded-2xl border border-border/50 shadow-2xl max-h-[90vh] flex flex-col">
+        {/* Header gradient — shrink-0 : reste visible, c'est le corps ci-dessous qui défile
+            sur un écran court plutôt que de pousser les boutons hors de vue. */}
+        <div className="shrink-0 bg-gradient-to-br from-primary/10 via-primary/5 to-transparent px-8 pt-8 pb-6 border-b border-border/30">
           <div className="flex items-center gap-3 mb-3">
             <div className="w-10 h-10 rounded-full bg-primary/15 flex items-center justify-center">
               <ShieldCheck className="w-5 h-5 text-primary" />
@@ -186,86 +172,34 @@ export function KycSignatureModal({
           </div>
         </div>
 
-        {/* Body */}
-        <div className="px-8 pb-8 pt-6">
-          {done ? (
-            // Success state
-            <div className="text-center py-6">
-              <div className="w-16 h-16 rounded-full bg-emerald-500/10 flex items-center justify-center mx-auto mb-4">
-                <CheckCircle2 className="w-8 h-8 text-emerald-500" />
-              </div>
-              <h3 className="text-lg font-bold mb-2">Contrat signé avec succès !</h3>
-              <p className="text-sm text-muted-foreground mb-6">
-                Votre signature a été enregistrée sur la blockchain. Le contrat a été mis à
-                jour automatiquement.
-              </p>
-
-              {/* Le moment le plus sûr de proposer ce téléchargement : la plupart des gens
-                  ferment ce dialogue et ne reviennent jamais sur la page de détail — voir
-                  "Document à conserver pour la vérification" sur contract-details-page.tsx,
-                  même mécanique, même nom de fichier (buildContractFileBaseName). */}
-              {reference !== undefined && createdAt && (!isImportedPdf || downloadUrl) && (
-                <div className="mb-6 text-left">
-                  <Button
-                    variant="outline"
-                    className="w-full text-xs gap-2"
-                    asChild={isImportedPdf}
-                    onClick={
-                      isImportedPdf
-                        ? undefined
-                        : () => {
-                            const fileBaseName = buildContractFileBaseName({
-                              documentType: documentType || "Contrat",
-                              partyNames: (partyNames || []).filter((n): n is string => !!n),
-                              createdAt: new Date(createdAt),
-                              reference,
-                            });
-                            downloadTextForVerification(contractContent || "", `${fileBaseName}-a-conserver.txt`);
-                          }
-                    }
-                  >
-                    {isImportedPdf ? (
-                      <a href={downloadUrl}>
-                        <Download className="w-3 h-3" />
-                        Télécharger le document original
-                      </a>
-                    ) : (
-                      <>
-                        <Download className="w-3 h-3" />
-                        Télécharger le fichier à conserver
-                      </>
-                    )}
-                  </Button>
-                  <p className="text-[10px] text-muted-foreground mt-2">
-                    Gardez ce fichier de côté : vous pourrez le redéposer sur la page de vérification publique pour prouver que ce contrat n'a pas été modifié.
-                  </p>
-                </div>
-              )}
-
-              <Button onClick={handleClose} className="w-full">
-                Fermer
-              </Button>
+        {/* Body — défile seul (min-h-0 nécessaire dans un parent flex-col pour qu'un enfant
+            overflow-y-auto se limite réellement à l'espace restant au lieu de pousser le
+            conteneur à grandir). */}
+        <div className="px-8 pb-8 pt-6 space-y-5 overflow-y-auto flex-1 min-h-0">
+          {/* Partie 1 : dessiner la signature — le geste principal de cet écran, la zone de
+              dessin reste donc la chose la plus visible du modal plutôt qu'une parmi d'autres
+              blocs de même poids visuel. */}
+          <div>
+            <div className="flex items-center gap-2 mb-2">
+              <span className="flex items-center justify-center w-5 h-5 rounded-full bg-primary/15 text-primary text-[11px] font-bold shrink-0">1</span>
+              <p className="text-xs font-bold">Apposez votre signature</p>
             </div>
-          ) : (
-            <>
-              {/* Explication unique (fusion des anciennes étapes identité + signature) */}
-              <div className="rounded-xl border border-primary/20 bg-primary/5 p-5 mb-5">
-                <div className="flex items-start gap-4">
-                  <div className="w-10 h-10 rounded-full bg-background/70 flex items-center justify-center shrink-0 text-primary">
-                    <PenLine className="w-5 h-5" />
-                  </div>
-                  <p className="text-xs text-muted-foreground leading-relaxed">
-                    En cliquant sur « Signer », vous confirmez être la personne autorisée à
-                    signer ce contrat via le compte et le portefeuille déjà connectés à cette
-                    session (il ne s'agit pas d'une vérification d'identité par pièce
-                    officielle), et vous apposez votre signature électronique. Cette action
-                    déclenche une transaction immuable sur la blockchain.
-                  </p>
-                </div>
-              </div>
+            <SignatureCapture ref={signatureRef} onChange={setSignatureEmpty} heightClassName="h-44" />
+          </div>
 
+          {/* Partie 2 : tout ce qui doit être vérifié/coché avant que le bouton "Signer" ne
+              s'active — regroupé dans une seule carte compacte plutôt qu'en plusieurs blocs
+              empilés (explication, intégrité, avertissement, consentement) qui alourdissaient
+              l'écran sans rapport avec sa taille réelle. */}
+          <div>
+            <div className="flex items-center gap-2 mb-2">
+              <span className="flex items-center justify-center w-5 h-5 rounded-full bg-primary/15 text-primary text-[11px] font-bold shrink-0">2</span>
+              <p className="text-xs font-bold">Avant de signer</p>
+            </div>
+
+            <div className="rounded-lg border border-border/50 bg-muted/20 p-4 space-y-3">
               {/* Vérification d'intégrité */}
-              <div className="flex flex-col gap-2 p-3 rounded-lg bg-muted/40 border border-border/50 mb-3">
+              <div className="flex flex-col gap-2">
                 <button
                   type="button"
                   onClick={() => setShowHashDetails((v) => !v)}
@@ -273,13 +207,13 @@ export function KycSignatureModal({
                 >
                   <span className="flex items-center gap-2">
                     <ShieldCheck className={`w-4 h-4 ${hasHashMismatch ? "text-destructive" : "text-emerald-500"}`} />
-                    <span className="text-xs font-bold">Vérification de l'intégrité</span>
+                    <span className="text-xs font-bold">Intégrité du document</span>
                     {!hasHashMismatch && (
                       <span className="text-[10px] text-emerald-600 font-medium">✓ Conforme</span>
                     )}
                   </span>
                   <span className="flex items-center gap-1 text-[10px] text-muted-foreground shrink-0">
-                    Détails techniques
+                    Détails
                     <ChevronDown className={`w-3.5 h-3.5 transition-transform ${showHashDetails ? "rotate-180" : ""}`} />
                   </span>
                 </button>
@@ -311,28 +245,12 @@ export function KycSignatureModal({
                 )}
               </div>
 
-              <div className="flex gap-3 p-3 rounded-lg bg-amber-500/5 border border-amber-500/20 mb-4">
-                <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
-                <p className="text-[11px] text-muted-foreground leading-relaxed">
-                  <span className="text-amber-600 font-semibold">Attention :</span> Toute
-                  signature est définitive et ne peut être annulée qu'avec l'accord de
-                  toutes les parties impliquées.
-                </p>
-              </div>
+              <div className="h-px bg-border/40" />
 
-              {/* Signature manuscrite */}
-              <div className="mb-4">
-                <p className="text-xs font-bold mb-2">Apposez votre signature</p>
-                <SignatureCapture ref={signatureRef} onChange={setSignatureEmpty} />
-              </div>
-
-              {/* Case de consentement */}
+              {/* Case de consentement — le seul geste requis ici, le reste n'étant que du
+                  contexte d'appui pour cette case. */}
               <div
-                className={`flex items-start gap-3 p-4 rounded-lg border cursor-pointer transition-all mb-5 ${
-                  agreed
-                    ? "bg-emerald-500/5 border-emerald-500/30"
-                    : "bg-muted/40 border-border/50"
-                }`}
+                className="flex items-start gap-3 cursor-pointer"
                 onClick={() => setAgreed((v) => !v)}
               >
                 {/* Le Checkbox (Radix) a son propre gestionnaire de clic ; sans stopPropagation
@@ -349,41 +267,43 @@ export function KycSignatureModal({
                   />
                 </span>
                 <label htmlFor="kyc-agree" className="text-xs cursor-pointer leading-relaxed">
-                  Je confirme avoir lu et compris le contrat dans son intégralité. Je
-                  consens à apposer {signatureLegalBasisClause(country, customLegalBasis)}.
+                  Je confirme avoir lu et compris le contrat dans son intégralité et je consens
+                  à apposer {signatureLegalBasisClause(country, customLegalBasis)}, via le
+                  portefeuille connecté à cette session.{" "}
+                  <span className="text-muted-foreground">Action immédiate et définitive.</span>
                 </label>
               </div>
+            </div>
+          </div>
 
-              {/* Actions */}
-              <div className="flex gap-3">
-                <Button
-                  variant="outline"
-                  className="flex-1"
-                  onClick={handleClose}
-                  disabled={signing}
-                >
-                  Annuler
-                </Button>
-                <Button
-                  className="flex-1 gap-2"
-                  onClick={handleSubmit}
-                  disabled={!agreed || signatureEmpty || hasHashMismatch || signing}
-                >
-                  {signing ? (
-                    <>
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                      Signature en cours...
-                    </>
-                  ) : (
-                    <>
-                      <PenLine className="w-4 h-4" />
-                      Signer le contrat
-                    </>
-                  )}
-                </Button>
-              </div>
-            </>
-          )}
+          {/* Actions */}
+          <div className="flex gap-3">
+            <Button
+              variant="outline"
+              className="flex-1"
+              onClick={handleClose}
+              disabled={signing}
+            >
+              Annuler
+            </Button>
+            <Button
+              className="flex-1 gap-2"
+              onClick={handleSubmit}
+              disabled={!agreed || signatureEmpty || hasHashMismatch || signing}
+            >
+              {signing ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  Signature en cours...
+                </>
+              ) : (
+                <>
+                  <PenLine className="w-4 h-4" />
+                  Signer le contrat
+                </>
+              )}
+            </Button>
+          </div>
         </div>
       </DialogContent>
     </Dialog>

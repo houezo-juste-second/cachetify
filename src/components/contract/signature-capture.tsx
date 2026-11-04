@@ -15,6 +15,10 @@ interface SignatureCaptureProps {
   /** Fires on every stroke end, so the caller can enable/disable its own confirm button
    *  without polling the ref on every render. */
   onChange?: (isEmpty: boolean) => void
+  /** Tailwind height class for the drawing canvas. Callers where the signature is the main
+   *  focus of the screen (DeploySignatureCard, KycSignatureModal) pass a taller value than
+   *  this default — a cramped drawing area was the main complaint about both modals. */
+  heightClassName?: string
 }
 
 /**
@@ -29,7 +33,7 @@ interface SignatureCaptureProps {
  * application de signature électronique).
  */
 export const SignatureCapture = forwardRef<SignatureCaptureHandle, SignatureCaptureProps>(
-  function SignatureCapture({ onChange }, ref) {
+  function SignatureCapture({ onChange, heightClassName = "h-28" }, ref) {
     const canvasRef = useRef<HTMLCanvasElement>(null)
     const padRef = useRef<SignaturePad | null>(null)
     const [isEmpty, setIsEmpty] = useState(true)
@@ -92,7 +96,7 @@ export const SignatureCapture = forwardRef<SignatureCaptureHandle, SignatureCapt
 
     return (
       <div className="rounded-lg border border-border/50 bg-white">
-        <canvas ref={canvasRef} className="w-full h-28 touch-none rounded-t-lg" />
+        <canvas ref={canvasRef} className={`w-full ${heightClassName} touch-none rounded-t-lg`} />
         <div className="flex items-center justify-between px-3 py-2 border-t border-border/40 bg-muted/20 rounded-b-lg">
           <p className="text-[10px] text-muted-foreground">
             Dessinez votre signature avec le doigt ou le stylet

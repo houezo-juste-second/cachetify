@@ -216,8 +216,24 @@ export function useContract() {
             const data = contract.interface.encodeFunctionData('signContract', [contractId]);
 
             const txResponse = await sendTransaction(contractManagerAddress, data);
-            
-            const receipt = await waitForTransactionWithTimeout(signer.provider, txResponse.hash);
+
+            let receipt: ethers.TransactionReceipt | null;
+            try {
+                receipt = await waitForTransactionWithTimeout(signer.provider, txResponse.hash);
+            } catch (waitError: any) {
+                // Même situation que createContract ci-dessus : la transaction est déjà partie
+                // (txResponse.hash existe), seule sa confirmation LOCALE a expiré — pas une
+                // preuve d'échec. Jeter ici empêchait handleSign (contract-details-page.tsx)
+                // d'atteindre saveSignatureImage/syncContract, laissant la signature manuscrite
+                // jamais enregistrée même quand la signature finissait par réussir on-chain
+                // quelques instants plus tard (constaté en base : hasSigned=true on-chain,
+                // signatureImage toujours null côté co-signataire). Le backend revérifie ce
+                // même hash indépendamment via syncContract, appelé juste après par l'appelant.
+                console.warn('Could not confirm signature locally; handing off to backend verification:', waitError);
+                toast.info(TX_CONFIRMATION_TIMEOUT_MESSAGE);
+                return true;
+            }
+
             if (!receipt || receipt.status === 0) {
                  throw new Error("Transaction failed on chain");
             }
