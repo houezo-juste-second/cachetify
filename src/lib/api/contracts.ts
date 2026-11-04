@@ -207,10 +207,17 @@ export const contractsApi = {
      * Enregistre l'image de la signature manuscrite dessinée à l'écran pour l'utilisateur
      * authentifié (toujours sa propre ligne de signataire) — appelée après la transaction
      * blockchain, jamais à sa place.
+     *
+     * Timeout plus large que le défaut de 30s du client (voir client.ts) : cet appel suit
+     * immédiatement une transaction blockchain et touche la même base de données parfois
+     * lente observée ailleurs dans cette session (connexion Postgres managée encore froide).
+     * L'appelant traite déjà cet appel en best-effort (la preuve réelle reste la transaction
+     * on-chain), mais un timeout trop court transforme une écriture lente-mais-réussie en un
+     * échec silencieux qui fait disparaître la signature dessinée de l'écran.
      */
     async saveSignatureImage(id: string, signatureImage: string): Promise<{ message: string }> {
         try {
-            const response = await apiClient.post(`/api/contracts/${id}/signature-image`, { signatureImage });
+            const response = await apiClient.post(`/api/contracts/${id}/signature-image`, { signatureImage }, { timeout: 60000 });
             return response.data;
         } catch (error) {
             throw new Error(handleApiError(error));
