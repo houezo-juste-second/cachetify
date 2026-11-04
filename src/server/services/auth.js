@@ -235,15 +235,15 @@ class AuthService {
                     if (draft.user) {
                         await notificationService.create(draft.user.id, {
                             type: 'CONTRACT_READY_TO_DEPLOY',
-                            title: 'Contrat prêt à être déployé',
-                            message: `Tous les signataires de "${draft.title}" ont désormais un compte. Vous pouvez déployer le contrat sur la blockchain.`,
+                            title: 'Contrat prêt à être mis en ligne',
+                            message: `Tous les signataires de "${draft.title}" ont désormais un compte. Vous pouvez mettre le contrat en ligne sur la blockchain.`,
                             contractCacheId: draft.id,
                         });
                         if (draft.user.email) {
                             emailService.sendGenericNotification(
                                 draft.user.email,
-                                'Contrat prêt à être déployé',
-                                `Tous les signataires de "${draft.title}" ont désormais un compte sur Cachetify. Vous pouvez déployer le contrat sur la blockchain pour lancer les signatures.`,
+                                'Contrat prêt à être mis en ligne',
+                                `Tous les signataires de "${draft.title}" ont désormais un compte sur Cachetify. Vous pouvez mettre le contrat en ligne sur la blockchain pour lancer les signatures.`,
                                 draft.id
                             ).catch(err => logger.error(`[Email] Failed to send ready-to-deploy notice for draft ${draftId}:`, err));
                         }

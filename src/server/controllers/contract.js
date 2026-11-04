@@ -267,7 +267,7 @@ async function resendSignatureRequest(user, id, body) {
         // before that, there is nothing to remind them of.
         await emailService.sendSignatureRequest(signatory.email, contract.title, contract.contractId, signatory.name || signatory.email);
     } else {
-        throw new BadRequestError("Ce contrat n'est pas encore déployé — il n'y a rien à relancer pour ce signataire pour le moment.");
+        throw new BadRequestError("Ce contrat n'est pas encore en ligne — il n'y a rien à relancer pour ce signataire pour le moment.");
     }
 
     logger.info(`[Email] Signature reminder resent to ${signatory.email} for contract ${contract.id}`);

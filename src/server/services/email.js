@@ -164,7 +164,7 @@ class EmailService {
       heading: `Bonjour ${safeName},`,
       bodyHtml: `
         <p style="color: #4B4B42; line-height: 1.7; margin-bottom: 8px;">
-          Le contrat suivant a été déployé sur la blockchain et attend votre signature :
+          Le contrat suivant a été mis en ligne sur la blockchain et attend votre signature :
         </p>
       `,
       contractTitle: safeTitle,
