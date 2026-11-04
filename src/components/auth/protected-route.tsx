@@ -100,7 +100,16 @@ export function ProtectedRoute({ children, requireAdmin = false }: ProtectedRout
             {showSidebar ? (
                 <div className="flex min-h-screen bg-muted">
                     <AppSidebar />
-                    {children}
+                    {/* min-w-0 : un enfant flex garde par défaut min-width:auto, c'est-à-dire
+                        qu'il refuse de rétrécir sous la largeur "préférée" de son contenu —
+                        ici celle du <main> de chaque page, poussée par un sous-élément large
+                        quelque part dedans (un seul suffit). Résultat, constaté à 412px de
+                        large : TOUTE page sous ce wrapper partage le même défilement
+                        horizontal dès qu'un seul de ses éléments ne rétrécit pas assez, puisque
+                        ce <div> flex est la racine commune à chacune d'elles. Un correctif ici,
+                        une seule fois, vaut mieux qu'ajouter min-w-0 sur chaque <main> de
+                        chaque page une par une. */}
+                    <div className="min-w-0 flex-1">{children}</div>
                 </div>
             ) : (
                 children

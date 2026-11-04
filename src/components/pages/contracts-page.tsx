@@ -99,7 +99,7 @@ export function ContractsPage() {
   return (
     <main className="flex-1 p-4 sm:p-6 md:p-8 transition-all duration-300" style={{ marginLeft: 'var(--sidebar-width, 256px)' }}>
         {/* Header */}
-        <div className="flex items-center justify-between mb-8">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-8">
           <div>
             <h1 className="mb-2">Mes contrats</h1>
             <p className="text-muted-foreground">
