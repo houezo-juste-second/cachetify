@@ -58,6 +58,33 @@ export function privySessionMatchesStore(privyUser: PrivyUserLike | null | undef
     return privyEmail.toLowerCase() === storeUserEmail.toLowerCase();
 }
 
+/** Same wallet-selection rule as web3-context.tsx's eoaWallet — kept in one place so every
+ *  caller that needs "the user's current Privy wallet address" picks the same one, instead
+ *  of each re-deriving it slightly differently (see getCurrentWalletAddress below, used to
+ *  catch exactly that kind of drift against what's stored in our own database). */
+export function getCurrentWalletAddress(wallets: PrivyWalletLike[], user?: PrivyUserLike | null): string | undefined {
+    const eoaWallet = wallets.find((w) => w.walletClientType === "privy") || wallets[0];
+    return eoaWallet?.address || user?.wallet?.address;
+}
+
+/**
+ * Whether the wallet address Privy is reporting right now for this identity still matches
+ * what our own database last recorded for them (storeWalletAddress, from a fresh
+ * getProfile() — see AuthInitializer). A real mismatch here means a deploy/sign a moment
+ * from now would fail verifyDeploymentTx's on-chain-creator check server-side ("On-chain
+ * creator does not match the authenticated user"), confirmed in practice: a test account's
+ * database wallet address, seeded months ago, never got corrected because the sync below
+ * only ever ran once per browser session (gated on `isAuthenticated` already being true) —
+ * never again to catch Privy now reporting a different address for the same person.
+ */
+export function walletAddressMatchesStore(
+    currentWalletAddress: string | null | undefined,
+    storeWalletAddress: string | null | undefined
+): boolean {
+    if (!currentWalletAddress || !storeWalletAddress) return true; // nothing to compare yet — not a detected mismatch
+    return currentWalletAddress.toLowerCase() === storeWalletAddress.toLowerCase();
+}
+
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** Returns true if a sync actually ran (and presumably succeeded), false if skipped
@@ -79,10 +106,7 @@ export async function syncPrivySession({ user, wallets, getAccessToken, privyLog
         const email = getPrivyEmail(user);
         if (!email) return false;
 
-        // No smart wallet to prioritize: useWallets() only returns embedded/external EOA
-        // wallets. Gas is covered by Privy's native sponsorship on this same EOA.
-        const eoaWallet = wallets.find((w) => w.walletClientType === "privy") || wallets[0];
-        const walletAddress = eoaWallet?.address || user.wallet?.address;
+        const walletAddress = getCurrentWalletAddress(wallets, user);
 
         // Privy's email login collects no name at all (just email + OTP) — when there's no
         // Google name either, this is the only default we can offer; prettified so it reads

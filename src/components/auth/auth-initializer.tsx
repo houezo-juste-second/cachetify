@@ -3,7 +3,7 @@
 import { useEffect } from "react";
 import { usePrivy, useWallets } from "@privy-io/react-auth";
 import { useAuthStore } from "@/hooks/useAuth";
-import { syncPrivySession, privySessionMatchesStore } from "@/lib/utils/privySync";
+import { syncPrivySession, privySessionMatchesStore, walletAddressMatchesStore, getCurrentWalletAddress } from "@/lib/utils/privySync";
 
 /**
  * AuthInitializer — Synchronise la session Privy avec le backend au démarrage, et à chaque
@@ -21,6 +21,17 @@ import { syncPrivySession, privySessionMatchesStore } from "@/lib/utils/privySyn
  * resterait connecté avec le profil, le rôle et les permissions de la personne précédente,
  * silencieusement. `privySessionMatchesStore` compare les emails pour détecter exactement ce
  * cas et force une resynchronisation au lieu de faire confiance au flag périmé.
+ *
+ * Même logique pour l'adresse wallet : comparer seulement l'email au démarrage laissait une
+ * adresse périmée en base indéfiniment dès que ce composant se croyait "déjà synchronisé"
+ * (isAuthenticated déjà vrai) — constaté en pratique avec un compte de test dont l'adresse
+ * enregistrée datait de plusieurs mois et ne correspondait plus à ce que Privy renvoyait
+ * réellement, faisant échouer la vérification du créateur on-chain au moment de signer
+ * (verifyDeploymentTx : « On-chain creator does not match the authenticated user ») alors
+ * que la transaction, elle, avait bien réussi. walletAddressMatchesStore force une nouvelle
+ * synchronisation dès que l'adresse Privy actuelle diverge de celle que le backend a
+ * renvoyée au dernier chargement (storeUser.wallet), sans jamais déclencher cette
+ * resynchronisation à chaque rendu — seulement sur un vrai écart constaté.
  */
 export function AuthInitializer() {
   const { ready, authenticated, user, getAccessToken } = usePrivy();
@@ -31,7 +42,10 @@ export function AuthInitializer() {
     const initAuth = async () => {
       if (!ready) return;
       if (!authenticated || !user) return;
-      if (isAuthenticated && privySessionMatchesStore(user, storeUser?.email)) return; // Déjà synchronisé, même personne
+      const sameIdentity = privySessionMatchesStore(user, storeUser?.email);
+      const currentWalletAddress = getCurrentWalletAddress(wallets, user);
+      const walletStillMatches = walletAddressMatchesStore(currentWalletAddress, (storeUser as any)?.wallet?.publicAddress);
+      if (isAuthenticated && sameIdentity && walletStillMatches) return; // Déjà synchronisé, même personne, même wallet
 
       try {
         await syncPrivySession({ user, wallets, getAccessToken, privyLogin });
