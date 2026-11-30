@@ -11,8 +11,10 @@ const logFormat = winston.format.combine(
 // Serverless (Netlify Functions, i.e. AWS Lambda): the filesystem is read-only outside /tmp,
 // so winston's File transport fails creating ./logs (EROFS) while this module loads, taking
 // every API route down with a 500. Logs there are captured from the console anyway (Netlify's
-// function logs), and a file on an ephemeral instance would be lost with it.
-const isServerless = Boolean(process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.NETLIFY);
+// function logs), and a file on an ephemeral instance would be lost with it. Same on Render
+// (RENDER is set on every service): its disk is wiped on each deploy and its dashboard already
+// keeps the console output.
+const isServerless = Boolean(process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.NETLIFY || process.env.RENDER);
 
 function fileTransports() {
     if (isServerless) return [];

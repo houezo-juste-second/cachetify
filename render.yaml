@@ -1,0 +1,86 @@
+# Déploiement sur Render (Blueprint). Offre gratuite : un seul Web Service Node, qui fait
+# tourner l'interface et les routes d'API Next.js (`next start`).
+#
+# Le service gratuit s'endort après 15 minutes sans requête entrante. cron-job.org appelle
+# GET /api/cron/sync toutes les minutes (en-tête "Authorization: Bearer <CRON_SECRET>") :
+# cet appel lance la synchronisation blockchain et garde le service éveillé.
+#
+# Les variables marquées `sync: false` sont demandées dans le tableau de bord Render à la
+# création du Blueprint. Les variables NEXT_PUBLIC_* sont intégrées au moment du build :
+# les renseigner AVANT le premier déploiement.
+services:
+  - type: web
+    name: cachetify
+    runtime: node
+    plan: free
+    buildCommand: npm ci && npm run build
+    startCommand: npm start
+    healthCheckPath: /
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION
+        value: "20"
+      - key: NODE_ENV
+        value: production
+      - key: CRON_SECRET
+        generateValue: true
+      # Application
+      - key: FRONTEND_URL
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: DIRECT_URL
+        sync: false
+      - key: MASTER_ENCRYPTION_KEY
+        sync: false
+      - key: JWT_SECRET
+        sync: false
+      - key: JWT_REFRESH_SECRET
+        sync: false
+      # Blockchain
+      - key: ALCHEMY_API_KEY
+        sync: false
+      - key: ALCHEMY_POLYGON_TESTNET_RPC_URL
+        sync: false
+      - key: POLYGON_TESTNET_RPC_URL
+        sync: false
+      - key: CONTRACT_MANAGER_ADDRESS
+        sync: false
+      - key: ADMIN_WALLET_ADDRESS
+        sync: false
+      - key: NEXT_PUBLIC_CONTRACT_MANAGER_ADDRESS
+        sync: false
+      - key: NEXT_PUBLIC_RPC_URL
+        sync: false
+      - key: NEXT_PUBLIC_POLYGON_RPC_URL
+        sync: false
+      - key: NEXT_PUBLIC_CHAIN_ID
+        sync: false
+      - key: NEXT_PUBLIC_BLOCK_EXPLORER
+        sync: false
+      # Stockage IPFS
+      - key: PINATA_JWT
+        sync: false
+      - key: PINATA_GATEWAY
+        sync: false
+      - key: NEXT_PUBLIC_IPFS_GATEWAY
+        sync: false
+      # IA
+      - key: GROQ_API_KEY
+        sync: false
+      - key: GROQ_MODEL
+        sync: false
+      # Authentification
+      - key: PRIVY_APP_ID
+        sync: false
+      - key: PRIVY_APP_SECRET
+        sync: false
+      - key: NEXT_PUBLIC_PRIVY_APP_ID
+        sync: false
+      - key: ADMIN_EMAILS
+        sync: false
+      # Courriels (API HTTPS Brevo : les ports SMTP sont bloqués sur l'offre gratuite)
+      - key: BREVO_API_KEY
+        sync: false
+      - key: EMAIL_FROM
+        sync: false

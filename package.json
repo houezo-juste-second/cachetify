@@ -19,7 +19,6 @@
     "seed-admin": "node scripts/seed-admin.js"
   },
   "dependencies": {
-    "@netlify/functions": "^6.0.2",
     "@prisma/client": "^5.22.0",
     "@privy-io/react-auth": "^3.18.0",
     "@privy-io/server-auth": "^1.11.2",
@@ -73,7 +72,6 @@
   },
   "devDependencies": {
     "@eslint/eslintrc": "^3",
-    "@netlify/plugin-nextjs": "^5.13.3",
     "@tailwindcss/postcss": "^4",
     "@types/bcrypt": "^5.0.2",
     "@types/jest": "^30.0.0",

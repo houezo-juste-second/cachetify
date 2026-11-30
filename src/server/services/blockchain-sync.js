@@ -170,13 +170,12 @@ class BlockchainSyncService {
     }
 
     /**
-     * One tick of the event sync — called by the Netlify Scheduled Function
-     * (netlify/functions/blockchain-sync-tick.ts) roughly once a minute. Used to be a
-     * setInterval loop polling every 15s inside a long-lived Express process; a Scheduled
-     * Function has no such process, so this runs to completion and exits, and the
+     * One tick of the event sync — called once a minute through GET /api/cron/sync, which an
+     * external scheduler (cron-job.org) hits on Render. Used to be a Netlify Scheduled
+     * Function, and before that a setInterval loop inside a long-lived Express process. The
      * last-scanned block is persisted in the `sync_cursors` table (see schema.prisma)
-     * instead of an in-memory instance property — otherwise every invocation would forget
-     * where the previous one left off.
+     * instead of an in-memory instance property, so a restart or redeploy never forgets
+     * where the previous tick left off.
      */
     async runSyncTick() {
         if (!this.contractManager) {
