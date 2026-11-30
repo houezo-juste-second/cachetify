@@ -13,7 +13,9 @@ services:
     name: cachetify
     runtime: node
     plan: free
-    buildCommand: npm ci && npm run build
+    # --include=dev : NODE_ENV=production ferait sauter les devDependencies, dont le build a
+    # besoin (prisma, typescript, tailwindcss, @tailwindcss/postcss, tw-animate-css).
+    buildCommand: npm ci --include=dev && npm run build
     startCommand: npm start
     healthCheckPath: /
     autoDeploy: true
