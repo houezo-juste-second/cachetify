@@ -3,33 +3,79 @@ const logger = require('../utils/logger');
 const { config } = require('../config');
 const { AppError } = require('../utils/errors');
 
+const BREVO_API_URL = 'https://api.brevo.com/v3/smtp/email';
+
 class EmailService {
   constructor() {
-    this.transporter = nodemailer.createTransport({
-      host: config.smtp.host,
-      port: config.smtp.port,
-      secure: config.smtp.secure,
-      auth: {
-        user: config.smtp.user,
-        pass: config.smtp.pass,
-      },
-    });
+    // Les services gratuits de Render bloquent les ports SMTP sortants (25, 465, 587) : en
+    // production, les courriels passent donc par l'API HTTPS de Brevo dès que BREVO_API_KEY
+    // est définie. Sans cette clé (développement local), le SMTP habituel reste utilisé.
+    this.useBrevo = Boolean(config.brevoApiKey);
+    if (!this.useBrevo) {
+      this.transporter = nodemailer.createTransport({
+        host: config.smtp.host,
+        port: config.smtp.port,
+        secure: config.smtp.secure,
+        auth: {
+          user: config.smtp.user,
+          pass: config.smtp.pass,
+        },
+      });
+    }
   }
 
   async sendEmail(to, subject, html, text) {
     try {
-      await this.transporter.sendMail({
-        from: config.emailFrom,
-        to,
-        subject,
-        html,
-        text: text || this.stripHtml(html),
-      });
+      const plainText = text || this.stripHtml(html);
+      if (this.useBrevo) {
+        await this.sendWithBrevo(to, subject, html, plainText);
+      } else {
+        await this.transporter.sendMail({
+          from: config.emailFrom,
+          to,
+          subject,
+          html,
+          text: plainText,
+        });
+      }
 
       logger.info(`Email sent to ${to}: ${subject}`);
     } catch (error) {
       logger.error('Error sending email:', error);
       throw new AppError('Failed to send email', 500);
+    }
+  }
+
+  /**
+   * EMAIL_FROM accepte "adresse@exemple.com" ou "Nom <adresse@exemple.com>". L'adresse doit
+   * être un expéditeur vérifié dans le compte Brevo, sinon l'envoi est refusé.
+   */
+  parseSender(from) {
+    const match = /^\s*(.*?)\s*<([^>]+)>\s*$/.exec(from || '');
+    if (match) return { name: match[1] || 'Cachetify', email: match[2] };
+    return { name: 'Cachetify', email: (from || '').trim() };
+  }
+
+  async sendWithBrevo(to, subject, html, text) {
+    const response = await fetch(BREVO_API_URL, {
+      method: 'POST',
+      headers: {
+        'api-key': config.brevoApiKey,
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify({
+        sender: this.parseSender(config.emailFrom),
+        to: [{ email: to }],
+        subject,
+        htmlContent: html,
+        textContent: text,
+      }),
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (!response.ok) {
+      const detail = await response.text().catch(() => '');
+      throw new Error(`Brevo a refusé l'envoi (HTTP ${response.status}) : ${detail}`);
     }
   }
 

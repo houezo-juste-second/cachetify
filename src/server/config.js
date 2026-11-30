@@ -72,6 +72,8 @@ const config = {
         pass: process.env.SMTP_PASS,
     },
     emailFrom: process.env.EMAIL_FROM || 'noreply@cachetify.com',
+    // En production sur Render : envoi par l'API HTTPS de Brevo (voir services/email.js)
+    brevoApiKey: process.env.BREVO_API_KEY,
 
     // JWT
     jwt: {
