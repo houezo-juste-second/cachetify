@@ -111,12 +111,14 @@ The full list, with comments, is in [`.env.example`](./.env.example). The essent
 | `DATABASE_URL` | PostgreSQL connection string |
 | `MASTER_ENCRYPTION_KEY` | Master key used to encrypt each document's key |
 | `JWT_SECRET`, `JWT_REFRESH_SECRET` | Session token signing |
-| `POLYGON_RPC_URL` | Polygon RPC endpoint (`ALCHEMY_POLYGON_TESTNET_RPC_URL` takes precedence when set) |
-| `CONTRACT_MANAGER_ADDRESS` | Deployed `ContractManager` address |
+| `POLYGON_RPC_URL` | Server-side Polygon RPC endpoint (private, e.g. Alchemy with its key) |
+| `NEXT_PUBLIC_RPC_URL` | Public Polygon RPC endpoint used by the browser, so the private key never ships to clients |
+| `NEXT_PUBLIC_CONTRACT_MANAGER_ADDRESS` | Deployed `ContractManager` address (read by both server and browser) |
 | `ADMIN_WALLET_ADDRESS` | Platform administrator wallet |
 | `GROQ_API_KEY` | AI drafting |
-| `PRIVY_APP_ID`, `PRIVY_APP_SECRET` | Server-side Privy verification |
-| `NEXT_PUBLIC_PRIVY_APP_ID`, `NEXT_PUBLIC_CONTRACT_MANAGER_ADDRESS`, `NEXT_PUBLIC_RPC_URL` | Same values, exposed to the browser |
+| `NEXT_PUBLIC_PRIVY_APP_ID`, `PRIVY_APP_SECRET` | Privy app id (server and browser) and server-side secret |
+| `BREVO_API_KEY`, `EMAIL_FROM` | Outgoing email through Brevo's HTTPS API (production) |
+| `CRON_SECRET` | Protects `GET /api/cron/sync`, called every minute by an external scheduler |
 
 The app checks these on startup and **refuses to start in production** if one is missing, or if `KYC_MOCK_MODE` is not explicitly set to `false` (see [`src/server/config.js`](./src/server/config.js)). Anything prefixed with `NEXT_PUBLIC_` ships in client-side JavaScript: never put a secret there.
 
@@ -183,7 +185,7 @@ To report a vulnerability, please contact the maintainer privately instead of op
 
 ## Project scope
 
-The thesis covers the **Draft → Sign → Prove** flow. Two modules exist in the codebase but sit outside that scope: an **escrow** module, disabled by default (`FEATURE_ESCROW`), and **identity verification (KYC)** through Smile ID. Design notes on deferred decisions are in [`escrow-onchain-deferred.md`](./escrow-onchain-deferred.md) and [`nft-architecture-deferred.md`](./nft-architecture-deferred.md).
+The thesis covers the **Draft → Sign → Prove** flow. Two modules exist in the codebase but sit outside that scope: an **escrow** module, disabled by default (`NEXT_PUBLIC_FEATURE_ESCROW`), and **identity verification (KYC)** through Smile ID. Design notes on deferred decisions are in [`escrow-onchain-deferred.md`](./escrow-onchain-deferred.md) and [`nft-architecture-deferred.md`](./nft-architecture-deferred.md).
 
 ## Contributing
 

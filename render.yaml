@@ -5,9 +5,9 @@
 # GET /api/cron/sync toutes les minutes (en-tête "Authorization: Bearer <CRON_SECRET>") :
 # cet appel lance la synchronisation blockchain et garde le service éveillé.
 #
-# Les variables marquées `sync: false` sont demandées dans le tableau de bord Render à la
-# création du Blueprint. Les variables NEXT_PUBLIC_* sont intégrées au moment du build :
-# les renseigner AVANT le premier déploiement.
+# Les valeurs publiques sont écrites ici. Les secrets (`sync: false`) sont saisis dans le
+# tableau de bord Render. Les variables NEXT_PUBLIC_* sont intégrées au build : toute
+# modification demande un nouveau déploiement.
 services:
   - type: web
     name: cachetify
@@ -24,11 +24,27 @@ services:
         value: "20"
       - key: NODE_ENV
         value: production
+      - key: FRONTEND_URL
+        value: https://cachetify.onrender.com
+      # Obligatoire en production (sinon src/server/config.js refuse de démarrer)
+      - key: KYC_MOCK_MODE
+        value: "false"
       - key: CRON_SECRET
         generateValue: true
-      # Application
-      - key: FRONTEND_URL
-        sync: false
+
+      # Blockchain (réseau de test Polygon Amoy) - valeurs publiques
+      - key: NEXT_PUBLIC_CHAIN_ID
+        value: "80002"
+      - key: NEXT_PUBLIC_BLOCK_EXPLORER
+        value: https://amoy.polygonscan.com
+      - key: NEXT_PUBLIC_RPC_URL
+        value: https://polygon-amoy-bor-rpc.publicnode.com
+      - key: NEXT_PUBLIC_CONTRACT_MANAGER_ADDRESS
+        value: "0xfbB52446357b7792b06f5CD697801097708bEeb2"
+      - key: ADMIN_WALLET_ADDRESS
+        value: "0x8d4f7cc817598278326AB17990e9cD8b70714Df5"
+
+      # Secrets à saisir dans Render
       - key: DATABASE_URL
         sync: false
       - key: DIRECT_URL
@@ -39,45 +55,14 @@ services:
         sync: false
       - key: JWT_REFRESH_SECRET
         sync: false
-      # Blockchain
-      - key: ALCHEMY_API_KEY
+      # Noeud RPC privé du serveur (ex. Alchemy, avec sa clé)
+      - key: POLYGON_RPC_URL
         sync: false
-      - key: ALCHEMY_POLYGON_TESTNET_RPC_URL
-        sync: false
-      - key: POLYGON_TESTNET_RPC_URL
-        sync: false
-      - key: CONTRACT_MANAGER_ADDRESS
-        sync: false
-      - key: ADMIN_WALLET_ADDRESS
-        sync: false
-      - key: NEXT_PUBLIC_CONTRACT_MANAGER_ADDRESS
-        sync: false
-      - key: NEXT_PUBLIC_RPC_URL
-        sync: false
-      - key: NEXT_PUBLIC_POLYGON_RPC_URL
-        sync: false
-      - key: NEXT_PUBLIC_CHAIN_ID
-        sync: false
-      - key: NEXT_PUBLIC_BLOCK_EXPLORER
-        sync: false
-      # Stockage IPFS
-      - key: PINATA_JWT
-        sync: false
-      - key: PINATA_GATEWAY
-        sync: false
-      - key: NEXT_PUBLIC_IPFS_GATEWAY
-        sync: false
-      # IA
       - key: GROQ_API_KEY
         sync: false
-      - key: GROQ_MODEL
-        sync: false
-      # Authentification
-      - key: PRIVY_APP_ID
+      - key: NEXT_PUBLIC_PRIVY_APP_ID
         sync: false
       - key: PRIVY_APP_SECRET
-        sync: false
-      - key: NEXT_PUBLIC_PRIVY_APP_ID
         sync: false
       - key: ADMIN_EMAILS
         sync: false

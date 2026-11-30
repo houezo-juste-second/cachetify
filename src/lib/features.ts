@@ -8,8 +8,8 @@
  * KYC reste volontairement actif malgré `FEATURE_KYC` côté serveur : décision explicite de
  * ne pas le masquer, contrairement au séquestre.
  *
- * Un drapeau à `true` ici sans l'équivalent serveur activé (`FEATURE_ESCROW`) réaffiche une
- * UI dont les appels API échoueront (404) — les deux doivent être activés ensemble.
+ * Le serveur lit la même variable (`NEXT_PUBLIC_FEATURE_ESCROW`, voir config.js) : l'interface
+ * et les routes du séquestre s'activent donc toujours ensemble.
  */
 export const FEATURES = {
   escrow: process.env.NEXT_PUBLIC_FEATURE_ESCROW === "true",

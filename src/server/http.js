@@ -118,10 +118,10 @@ function requireFeature(name) {
 let _privyClient;
 function getPrivyClient() {
     if (_privyClient !== undefined) return _privyClient;
-    const appId = process.env.NEXT_PUBLIC_PRIVY_APP_ID || process.env.PRIVY_APP_ID;
+    const appId = process.env.NEXT_PUBLIC_PRIVY_APP_ID;
     const appSecret = process.env.PRIVY_APP_SECRET;
     if (!appId || !appSecret) {
-        logger.warn('PRIVY_APP_ID ou PRIVY_APP_SECRET manquant — vérification Privy désactivée');
+        logger.warn('NEXT_PUBLIC_PRIVY_APP_ID ou PRIVY_APP_SECRET manquant — vérification Privy désactivée');
         _privyClient = null;
     } else {
         _privyClient = new PrivyClient(appId, appSecret);

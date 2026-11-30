@@ -45,7 +45,7 @@ jobs:
 
       # `next build` runs with NODE_ENV=production, where src/server/config.js refuses to load
       # without its required variables. These are placeholders: the build only needs them to
-      # be present, it never connects to the database or the chain. Real values live in Netlify.
+      # be present, it never connects to the database or the chain. Real values live in Render.
       - name: Production build
         run: npm run build
         env:
@@ -56,7 +56,7 @@ jobs:
           JWT_REFRESH_SECRET: ci-placeholder
           GROQ_API_KEY: ci-placeholder
           POLYGON_RPC_URL: https://rpc-amoy.polygon.technology
-          CONTRACT_MANAGER_ADDRESS: "0x0000000000000000000000000000000000000000"
+          NEXT_PUBLIC_CONTRACT_MANAGER_ADDRESS: "0x0000000000000000000000000000000000000000"
           ADMIN_WALLET_ADDRESS: "0x0000000000000000000000000000000000000000"
           KYC_MOCK_MODE: "false"
           NEXT_TELEMETRY_DISABLED: "1"

@@ -18,10 +18,11 @@ const config = {
     // Encryption
     masterEncryptionKey: process.env.MASTER_ENCRYPTION_KEY,
 
-    // Blockchain
-    polygonRpcUrl: process.env.ALCHEMY_POLYGON_TESTNET_RPC_URL || process.env.POLYGON_RPC_URL,
-    polygonTestnetRpcUrl: process.env.ALCHEMY_POLYGON_TESTNET_RPC_URL || process.env.POLYGON_TESTNET_RPC_URL,
-    contractManagerAddress: process.env.CONTRACT_MANAGER_ADDRESS,
+    // Blockchain. POLYGON_RPC_URL est le nœud privé du serveur (Alchemy, avec sa clé) ;
+    // le navigateur utilise NEXT_PUBLIC_RPC_URL, un nœud public, pour ne jamais exposer cette
+    // clé. L'adresse du contrat n'est pas secrète : une seule variable, partagée avec le client.
+    polygonRpcUrl: process.env.POLYGON_RPC_URL,
+    contractManagerAddress: process.env.NEXT_PUBLIC_CONTRACT_MANAGER_ADDRESS,
     adminWalletAddress: process.env.ADMIN_WALLET_ADDRESS,
     // Note: INITIAL_GAS_AMOUNT no longer used - amounts are now dynamic per action
 
@@ -40,8 +41,10 @@ const config = {
     // exemple une fois un partenaire de paiement disponible — voir requireFeature() dans
     // http.js pour la façon dont ce drapeau garde les routes. Le KYC, lui, reste
     // volontairement actif sans drapeau (voir src/lib/features.ts).
+    // Même variable que le client (src/lib/features.ts) : les deux doivent toujours
+    // être activés ensemble.
     features: {
-        escrow: process.env.FEATURE_ESCROW === 'true',
+        escrow: process.env.NEXT_PUBLIC_FEATURE_ESCROW === 'true',
     },
 
     // Identity verification (KYC) — Smile ID, chosen for confirmed coverage of all four
@@ -110,7 +113,7 @@ const requiredEnvVars = [
     'JWT_REFRESH_SECRET',
     'GROQ_API_KEY',
     'POLYGON_RPC_URL',
-    'CONTRACT_MANAGER_ADDRESS',
+    'NEXT_PUBLIC_CONTRACT_MANAGER_ADDRESS',
     'ADMIN_WALLET_ADDRESS',
 ];
 
