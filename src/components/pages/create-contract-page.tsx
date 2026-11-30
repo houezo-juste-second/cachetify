@@ -338,12 +338,15 @@ export function CreateContractPage({ template }: CreateContractPageProps = {}) {
   // ai.js, détection de type à l'import PDF, contrats déjà créés avec l'un de ces types) :
   // seule cette liste de sélection à la création est concernée. Pour réactiver un type,
   // décommenter sa ligne ci-dessous.
+  //
+  // "nda" est réactivé TEMPORAIREMENT (retiré du filtre ci-dessous) pour une tâche ponctuelle.
+  // Pour le masquer à nouveau, remettre "nda" dans la liste du filtre.
   const contractTemplatesUI = [
     { id: "pdf_upload", name: "Importer PDF", icon: FileSignature, description: "Uploader un contrat existant" },
     // { id: "cdi", name: "CDI", icon: TEMPLATE_ICONS["cdi"] ?? FileText, description: "Contrat de travail à durée indéterminée" },
     // { id: "cdd", name: "CDD", icon: TEMPLATE_ICONS["cdd"] ?? FileText, description: "Contrat de travail à durée déterminée" },
     ...CONTRACT_TEMPLATES
-      .filter((t) => !["custom", "cdi", "cdd", "location", "nda", "commercial"].includes(t.id))
+      .filter((t) => !["custom", "cdi", "cdd", "location", "commercial"].includes(t.id))
       .map((t) => ({
         id: t.id,
         name: t.name,
