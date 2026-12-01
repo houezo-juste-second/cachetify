@@ -304,20 +304,36 @@ class BlockchainSyncService {
             return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
         };
 
+        // Bounded work per tick: the next tick (one minute later) resumes from the persisted
+        // cursor. Without this bound, a tick started far behind (e.g. after the site was down
+        // for a month) looped for hours with its position held in memory, ignoring — and
+        // overwriting — any change made to the cursor in the meantime. 40 chunks = 360 blocks,
+        // about 12x the ~30 blocks Polygon produces per minute, so a backlog still drains.
+        const MAX_CHUNKS_PER_TICK = 40;
+
         try {
             const currentBlock = await withTimeout(this.provider.getBlockNumber(), 20_000, 'getBlockNumber');
             if (currentBlock <= lastScannedBlock) return;
 
             let from = lastScannedBlock + 1;
-            const to = currentBlock;
+            const to = Math.min(currentBlock, lastScannedBlock + MAX_CHUNKS_PER_TICK * MAX_BLOCK_CHUNK);
 
             // Process in chunks of MAX_BLOCK_CHUNK to respect free tier block range limits
             while (from <= to) {
                 const chunkTo = Math.min(from + MAX_BLOCK_CHUNK - 1, to);
                 await withTimeout(processChunk(from, chunkTo), 20_000, 'processChunk');
                 // Advance cursor after each successful chunk so progress is never lost even
-                // if a later chunk in this same tick fails.
-                await prisma.syncCursor.update({ where: { id: 1 }, data: { lastScannedBlock: chunkTo } });
+                // if a later chunk in this same tick fails. Conditional on the cursor still
+                // being where this tick left it: if it moved (another tick, or a manual fix),
+                // stop instead of overwriting it.
+                const advanced = await prisma.syncCursor.updateMany({
+                    where: { id: 1, lastScannedBlock: from - 1 },
+                    data: { lastScannedBlock: chunkTo },
+                });
+                if (advanced.count === 0) {
+                    logger.warn(`Sync cursor moved during this tick (expected ${from - 1}); stopping here.`);
+                    return;
+                }
                 from = chunkTo + 1;
             }
         } catch (error) {
