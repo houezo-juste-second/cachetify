@@ -983,7 +983,7 @@ export function CreateContractPage({ template }: CreateContractPageProps = {}) {
 
           {/* ── STEP 1: Template ── */}
           {currentStep === 1 && (
-            <Card className="p-8">
+            <Card className="p-4 sm:p-8">
               <div className="text-center mb-8">
                 <h2 className="mb-2 font-bold text-2xl">Comment souhaitez-vous procéder ?</h2>
                 <p className="text-muted-foreground">Importez un document existant ou utilisez notre IA juridique pour le rédiger.</p>
@@ -1058,12 +1058,12 @@ export function CreateContractPage({ template }: CreateContractPageProps = {}) {
 
           {/* ── STEP 2: Form ── */}
           {currentStep === 2 && (
-            <Card className="p-8">
+            <Card className="p-4 sm:p-8">
               {selectedTemplate === "pdf_upload" && (
                 <div className="space-y-6 text-center mb-10">
                    <h2 className="text-2xl font-black tracking-tight">Importez votre contrat</h2>
                    <div
-                     className="border-2 border-dashed border-[#9C27B0]/30 rounded-xl p-10 bg-muted/20 hover:bg-muted/40 transition-colors cursor-pointer"
+                     className="border-2 border-dashed border-[#9C27B0]/30 rounded-xl p-6 sm:p-10 bg-muted/20 hover:bg-muted/40 transition-colors cursor-pointer"
                      onClick={() => fileInputRef.current?.click()}
                    >
                      <FileText className="w-12 h-12 text-muted-foreground mx-auto mb-4" />
@@ -1176,7 +1176,7 @@ export function CreateContractPage({ template }: CreateContractPageProps = {}) {
                   </div>
                 )}
                 {/* Partie A */}
-                <Card className="p-6 bg-muted/30 border-0 shadow-none mb-6">
+                <Card className="p-3 sm:p-6 bg-muted/30 border-0 shadow-none mb-6">
                   <div className="space-y-6">
                     <div className="flex items-center justify-between">
                       <h3 className="font-bold text-lg flex items-center gap-3">
@@ -1297,7 +1297,7 @@ export function CreateContractPage({ template }: CreateContractPageProps = {}) {
                 </Card>
 
                 {/* Partie B */}
-                <Card className="p-6 bg-muted/30 border-0 shadow-none mb-6">
+                <Card className="p-3 sm:p-6 bg-muted/30 border-0 shadow-none mb-6">
                   <div className="space-y-6">
                     <h3 className="font-bold text-lg flex items-center gap-3">
                       <div className="w-8 h-8 rounded-full bg-[#4CAF50] text-white flex items-center justify-center text-sm font-black">B</div>
@@ -1399,7 +1399,7 @@ export function CreateContractPage({ template }: CreateContractPageProps = {}) {
                 {selectedTemplate !== "pdf_upload" && (
                   <>
                     {/* Détails */}
-                    <Card className="p-6 bg-muted/30 border-0 shadow-none mb-6">
+                    <Card className="p-3 sm:p-6 bg-muted/30 border-0 shadow-none mb-6">
                   <div className="space-y-6">
                     <h3 className="font-bold text-lg flex items-center gap-3">
                       <FileText className="w-6 h-6 text-[#9C27B0]" />
@@ -1538,7 +1538,7 @@ export function CreateContractPage({ template }: CreateContractPageProps = {}) {
                     place (escrowDeclared reste alors naturellement faux, aucune clause n'est
                     ajoutée au contrat — voir plus haut). */}
                 {FEATURES.escrow && (
-                  <Card className="p-6 bg-muted/30 border-0 shadow-none mb-6">
+                  <Card className="p-3 sm:p-6 bg-muted/30 border-0 shadow-none mb-6">
                     <div className="space-y-4">
                       <h3 className="font-bold text-lg flex items-center gap-3 flex-wrap">
                         <Shield className="w-6 h-6 text-[#FFC107]" />
@@ -1571,7 +1571,7 @@ export function CreateContractPage({ template }: CreateContractPageProps = {}) {
                 )}
 
                 {/* Options */}
-                <Card className="p-6 bg-muted/30 border-0 shadow-none">
+                <Card className="p-3 sm:p-6 bg-muted/30 border-0 shadow-none">
                   <div className="space-y-6">
                     <h3 className="font-bold text-lg">Options additionnelles</h3>
                     <p className="text-xs text-muted-foreground -mt-4">Options pertinentes pour un contrat de type {activeTemplate?.name || selectedTemplate}.</p>
@@ -1622,12 +1622,14 @@ export function CreateContractPage({ template }: CreateContractPageProps = {}) {
                 )}
               </div>
 
-              <div className="flex justify-between mt-10">
-                <Button variant="outline" onClick={() => setCurrentStep(1)} className="px-8">
+              {/* Mobile : boutons empilés sur toute la largeur, l'action principale en premier
+                  (flex-col-reverse) ; côte à côte à partir de sm. */}
+              <div className="flex flex-col-reverse sm:flex-row sm:justify-between gap-3 mt-10">
+                <Button variant="outline" onClick={() => setCurrentStep(1)} className="w-full sm:w-auto sm:px-8">
                   <ChevronLeft className="w-5 h-5 mr-2" />
                   Retour
                 </Button>
-                <Button className="bg-[#9C27B0] text-white hover:bg-[#7B1FA2] px-8 font-bold" onClick={handleGenerateWithAI}>
+                <Button className="w-full sm:w-auto bg-[#9C27B0] text-white hover:bg-[#7B1FA2] sm:px-8 font-bold" onClick={handleGenerateWithAI}>
                   {selectedTemplate === "pdf_upload" ? (
                     <>Suivant <ChevronRight className="w-5 h-5 ml-2" /></>
                   ) : (
@@ -1677,7 +1679,7 @@ export function CreateContractPage({ template }: CreateContractPageProps = {}) {
                    "Suivant" à gauche. Chaque colonne garde maintenant sa propre hauteur. */
                 <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
                   {/* Preview */}
-                  <Card className="lg:col-span-2 p-8 shadow-xl">
+                  <Card className="lg:col-span-2 p-4 sm:p-8 shadow-xl">
                     <div className="mb-6 flex items-center justify-between flex-wrap gap-3">
                       <h3 className="font-bold text-xl">Aperçu du document</h3>
                       <div className="flex items-center gap-2">
@@ -1697,7 +1699,7 @@ export function CreateContractPage({ template }: CreateContractPageProps = {}) {
                       </TabsList>
 
                       <TabsContent value="preview" className="mt-0">
-                        <div className="bg-white text-gray-800 p-10 md:p-14 rounded-lg shadow-inner border overflow-y-auto max-h-[85vh] min-h-[500px]">
+                        <div className="bg-white text-gray-800 p-4 sm:p-10 md:p-14 rounded-lg shadow-inner border overflow-y-auto max-h-[85vh] min-h-[500px] break-words">
                           <ContractMarkdownRenderer content={contractText} />
                         </div>
                       </TabsContent>
@@ -1706,7 +1708,7 @@ export function CreateContractPage({ template }: CreateContractPageProps = {}) {
                         <p className="text-xs text-muted-foreground mb-2">
                           Modifiez librement le texte ci-dessous — la mise en forme (titres, gras) est appliquée automatiquement dans l'onglet "Aperçu".
                         </p>
-                        <div className="bg-white text-gray-800 p-10 rounded-lg shadow-inner border font-serif text-sm leading-relaxed overflow-y-auto max-h-[85vh] min-h-[500px]">
+                        <div className="bg-white text-gray-800 p-4 sm:p-10 rounded-lg shadow-inner border font-serif text-sm leading-relaxed overflow-y-auto max-h-[85vh] min-h-[500px] break-words">
                           <Textarea
                             value={contractText}
                             onChange={(e) => { setContractText(e.target.value); setHasValidated(false); }}
@@ -1724,18 +1726,18 @@ export function CreateContractPage({ template }: CreateContractPageProps = {}) {
                       </p>
                     </div>
 
-                    <div className="flex justify-between items-center mt-8">
-                      <Button variant="outline" onClick={() => setCurrentStep(2)} className="px-8">
+                    <div className="flex flex-col-reverse sm:flex-row sm:justify-between sm:items-center gap-3 mt-8">
+                      <Button variant="outline" onClick={() => setCurrentStep(2)} className="w-full sm:w-auto sm:px-8">
                         <ChevronLeft className="w-5 h-5 mr-2" />
                         Précédent
                       </Button>
-                      <div className="flex flex-col items-end gap-1.5">
+                      <div className="flex flex-col items-stretch sm:items-end gap-1.5">
                         {!hasValidated && (
                           <p className="text-[11px] text-[#2196F3] font-medium flex items-center gap-1">
                             <Shield className="w-3 h-3" /> Vérification de conformité requise →
                           </p>
                         )}
-                        <Button className="bg-[#FFC107] text-[#212121] hover:bg-[#FFB300] px-8 font-bold" onClick={() => { setError(null); if (validateStep3()) setCurrentStep(4); }}>
+                        <Button className="w-full sm:w-auto bg-[#FFC107] text-[#212121] hover:bg-[#FFB300] sm:px-8 font-bold" onClick={() => { setError(null); if (validateStep3()) setCurrentStep(4); }}>
                           Suivant
                           <ChevronRight className="w-5 h-5 ml-2" />
                         </Button>
@@ -1842,7 +1844,7 @@ export function CreateContractPage({ template }: CreateContractPageProps = {}) {
 
           {/* ── STEP 4b: Ready to deploy right away ── */}
           {currentStep === 4 && readyToDeployDraft && (
-            <Card className="p-10 text-center">
+            <Card className="p-6 sm:p-10 text-center">
               <div className="w-16 h-16 rounded-full bg-green-500/10 flex items-center justify-center mx-auto mb-5">
                 <CheckCircle2 className="w-8 h-8 text-green-500" />
               </div>
@@ -1897,7 +1899,7 @@ export function CreateContractPage({ template }: CreateContractPageProps = {}) {
 
           {/* ── STEP 4: Signatories ── */}
           {currentStep === 4 && !readyToDeployDraft && (
-            <Card className="p-8">
+            <Card className="p-4 sm:p-8">
               <div className="text-center mb-8">
                 <h2 className="mb-2 font-bold">Ajouter les signataires</h2>
                 <p className="text-muted-foreground">
@@ -2061,15 +2063,15 @@ export function CreateContractPage({ template }: CreateContractPageProps = {}) {
                 )}
               </div>
 
-              <div className="flex justify-between items-center">
-                <Button variant="outline" onClick={() => setCurrentStep(selectedTemplate === "pdf_upload" ? 2 : 3)} className="px-8">
+              <div className="flex flex-col-reverse sm:flex-row sm:justify-between sm:items-center gap-3">
+                <Button variant="outline" onClick={() => setCurrentStep(selectedTemplate === "pdf_upload" ? 2 : 3)} className="w-full sm:w-auto sm:px-8">
                   <ChevronLeft className="w-5 h-5 mr-2" />
                   Retour
                 </Button>
 
-                <div className="flex flex-col items-end gap-1.5">
+                <div className="flex flex-col items-stretch sm:items-end gap-1.5">
                   <Button
-                    className="bg-[#FFC107] text-[#212121] hover:bg-[#FFB300] px-10 py-6 text-lg font-bold"
+                    className="w-full sm:w-auto bg-[#FFC107] text-[#212121] hover:bg-[#FFB300] sm:px-10 py-6 text-base sm:text-lg font-bold"
                     onClick={handleFinalSubmit}
                     disabled={isSubmitting}
                   >
@@ -2085,7 +2087,7 @@ export function CreateContractPage({ template }: CreateContractPageProps = {}) {
                       </>
                     )}
                   </Button>
-                  <p className="text-[11px] text-muted-foreground max-w-xs text-right">
+                  <p className="text-[11px] text-muted-foreground sm:max-w-xs text-center sm:text-right">
                     Cette étape ne signe ni ne met rien en ligne — la mise en ligne sur la blockchain puis la signature de chaque partie restent à faire ensuite.
                   </p>
                 </div>

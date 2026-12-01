@@ -528,8 +528,8 @@ export function ContractDetailsPage({ id, created }: ContractDetailsPageProps) {
 
   if (error || !contract) {
     return (
-      <main className="flex-1 p-8" style={{ marginLeft: 'var(--sidebar-width, 256px)' }}>
-        <Card className="p-8 text-center max-w-2xl mx-auto">
+      <main className="flex-1 p-4 sm:p-8" style={{ marginLeft: 'var(--sidebar-width, 256px)' }}>
+        <Card className="p-6 sm:p-8 text-center max-w-2xl mx-auto">
           <AlertCircle className="w-12 h-12 text-destructive mx-auto mb-4" />
           <h2 className="text-xl font-bold mb-2">Une erreur est survenue</h2>
           <p className="text-muted-foreground mb-6">{error || "Contrat introuvable"}</p>
@@ -631,7 +631,7 @@ export function ContractDetailsPage({ id, created }: ContractDetailsPageProps) {
 
   return (
     <>
-      <main className="flex-1 py-8 px-8 transition-all duration-300" style={{ marginLeft: 'var(--sidebar-width, 256px)' }}>
+      <main className="flex-1 py-6 px-4 sm:py-8 sm:px-8 transition-all duration-300" style={{ marginLeft: 'var(--sidebar-width, 256px)' }}>
         {created && (
           <div className="max-w-6xl mx-auto mb-6 p-4 bg-green-500/10 border border-green-500/20 rounded-lg flex items-center gap-3">
             <CheckCircle2 className="w-5 h-5 text-green-500" />
@@ -652,7 +652,10 @@ export function ContractDetailsPage({ id, created }: ContractDetailsPageProps) {
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-8">
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-3 mb-2">
-                <h1 className="text-3xl font-bold truncate max-w-full">{contract.title}</h1>
+                {/* break-words plutôt que truncate : sur mobile, un titre de contrat ("NDA —
+                    Partie A / Partie B (date)") ne tient jamais sur une ligne, et le couper
+                    cachait justement les noms des parties. */}
+                <h1 className="text-2xl sm:text-3xl font-bold break-words max-w-full">{contract.title}</h1>
                 {getStatusBadge(getEffectiveStatus(contract))}
               </div>
               <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted-foreground">
@@ -1003,13 +1006,13 @@ export function ContractDetailsPage({ id, created }: ContractDetailsPageProps) {
                   </div>
                 ) : (
                   /* A4-style paper with shadow for premium feel */
-                  <div className="bg-gray-100 p-6 min-h-[900px]">
+                  /* Marges de la feuille en classes responsive, plus en px fixes : les 64px de
+                     chaque côté, ajoutés aux marges de la page et du fond gris, ne laissaient
+                     qu'environ 135px de texte sur un écran de 375px (titres coupés en plein mot). */
+                  <div className="bg-gray-100 p-2 sm:p-6 sm:min-h-[900px]">
                     <div className="max-w-[800px] mx-auto bg-white shadow-xl rounded-sm border border-gray-200">
                       {/* Watermark header */}
-                      <div
-                        className="border-b border-gray-100 flex items-center justify-between"
-                        style={{ paddingLeft: 64, paddingRight: 64, paddingTop: 40, paddingBottom: 16 }}
-                      >
+                      <div className="border-b border-gray-100 flex flex-wrap items-center justify-between gap-2 px-5 sm:px-10 md:px-16 pt-6 sm:pt-10 pb-4">
                         <div className="flex items-center gap-2">
                           <Shield className="w-4 h-4 text-purple-400" />
                           <span className="text-[10px] font-bold text-purple-400 uppercase tracking-widest">Cachetify</span>
@@ -1020,15 +1023,12 @@ export function ContractDetailsPage({ id, created }: ContractDetailsPageProps) {
                       </div>
 
                       {/* Contract body with markdown rendering */}
-                      <div style={{ paddingLeft: 64, paddingRight: 64, paddingTop: 40, paddingBottom: 40, minHeight: 700 }}>
+                      <div className="px-5 sm:px-10 md:px-16 py-6 sm:py-10 sm:min-h-[700px] break-words">
                         <ContractMarkdownRenderer content={contract.metadata?.content || ""} />
                       </div>
 
                       {/* Footer */}
-                      <div
-                        className="border-t border-gray-100"
-                        style={{ paddingLeft: 64, paddingRight: 64, paddingTop: 16, paddingBottom: 32 }}
-                      >
+                      <div className="border-t border-gray-100 px-5 sm:px-10 md:px-16 pt-4 pb-8">
                         <p className="text-[9px] text-gray-400 text-center">
                           Document généré et certifié par Cachetify • Ancré sur Polygon Blockchain
                           
