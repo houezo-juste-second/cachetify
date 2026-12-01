@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { FEATURES } from "@/lib/features";
 import {
   LayoutDashboard,
@@ -31,6 +31,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useSidebar } from "@/contexts/sidebar-context";
 import { useAuthStore } from "@/hooks/useAuth";
+import { useIsMobile } from "@/hooks/useIsMobile";
 import { useLogout } from "@/hooks/useLogout";
 import { NotificationBell } from "./notification-bell";
 import { cn } from "../ui/utils";
@@ -41,12 +42,25 @@ import { IdentityVerificationModal } from "@/components/kyc/identity-verificatio
 
 export function AppSidebar() {
   const pathname = usePathname();
-  const { isCollapsed, toggleSidebar, isMobileOpen, openMobileSidebar, closeMobileSidebar } = useSidebar();
+  const { isCollapsed: isCollapsedDesktop, toggleSidebar, isMobileOpen, openMobileSidebar, closeMobileSidebar } = useSidebar();
+  const isMobile = useIsMobile();
+  // Le mode "réduit" (icônes seules) n'a de sens que pour le rail du bureau : le tiroir mobile
+  // fait toujours w-64 et doit afficher ses libellés, même si la barre a été réduite en grand
+  // écran avant que la fenêtre ne passe sous md.
+  const isCollapsed = isCollapsedDesktop && !isMobile;
   const { user } = useAuthStore();
   const { logout } = useLogout();
   const isAdmin = user?.role === "ADMIN";
   const isVerified = user?.kycStatus === "VERIFIED";
   const [showVerifyModal, setShowVerifyModal] = useState(false);
+
+  // Tiroir mobile ouvert : la page derrière ne doit pas défiler sous le doigt à sa place.
+  useEffect(() => {
+    if (!isMobile || !isMobileOpen) return;
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => { document.body.style.overflow = previous; };
+  }, [isMobile, isMobileOpen]);
 
   const userInitial = user?.email?.[0]?.toUpperCase() ?? "U";
   const userLabel = user ? getDisplayName(user) : "Mon compte";
@@ -118,19 +132,25 @@ export function AppSidebar() {
 
   return (
     <>
-      {/* Mobile-only trigger: the sidebar itself is off-canvas by default below md (see
-          the -translate-x-full below) — content no longer reserves space for it there
-          (SidebarWidthHandler sets --sidebar-width to 0 on mobile), so this floating button
-          is the only way back in. Top-right rather than top-left: several pages already
-          put a back arrow / breadcrumb at top-left, this avoids sitting on top of those. */}
-      <button
-        type="button"
-        onClick={openMobileSidebar}
-        aria-label="Ouvrir le menu"
-        className="md:hidden fixed top-4 right-4 z-30 w-11 h-11 rounded-full bg-card border border-border shadow-lg flex items-center justify-center text-foreground hover:border-[#FFC107] transition-colors"
-      >
-        <Menu className="w-5 h-5" />
-      </button>
+      {/* Barre supérieure mobile : la barre latérale est hors écran sous md (voir le
+          -translate-x-full plus bas), ce bouton est donc le seul moyen de la rouvrir. Une
+          vraie barre (et non plus un bouton flottant) : le bouton flottant recouvrait le coin
+          supérieur droit de chaque page (titres, sous-titres, cartes). ProtectedRoute réserve
+          sa hauteur (pt-14) au-dessus du contenu. */}
+      <header className="md:hidden fixed top-0 inset-x-0 z-30 h-14 px-4 flex items-center justify-between bg-card border-b border-border">
+        <Link href="/dashboard" className="flex items-center gap-2">
+          <SealMark className="w-7 h-7 shrink-0" />
+          <span className="text-lg font-bold tracking-tight text-[#FFC107]">Cachetify</span>
+        </Link>
+        <button
+          type="button"
+          onClick={openMobileSidebar}
+          aria-label="Ouvrir le menu"
+          className="w-10 h-10 rounded-full border border-border flex items-center justify-center text-foreground hover:border-[#FFC107] transition-colors"
+        >
+          <Menu className="w-5 h-5" />
+        </button>
+      </header>
 
       {/* Backdrop — mobile only, only while the drawer is open; tap it to close. */}
       {isMobileOpen && (
@@ -143,7 +163,9 @@ export function AppSidebar() {
 
       <aside
         className={cn(
-          "bg-card border-r border-border h-screen flex flex-col fixed left-0 top-0 z-50 transition-transform duration-300 md:translate-x-0 md:transition-[width] md:duration-300",
+          // h-[100dvh] plutôt que h-screen : sur mobile, 100vh inclut la barre d'adresse du
+          // navigateur, ce qui poussait le bas du tiroir (notifications, compte) hors de l'écran.
+          "bg-card border-r border-border h-[100dvh] flex flex-col fixed left-0 top-0 z-50 transition-transform duration-300 md:translate-x-0 md:transition-[width] md:duration-300",
           isMobileOpen ? "translate-x-0" : "-translate-x-full",
           isCollapsed ? "w-64 md:w-20" : "w-64"
         )}
@@ -178,7 +200,10 @@ export function AppSidebar() {
         <div className="flex-1 h-px bg-border" />
         <ChevronRight className="w-3 h-3 shrink-0 opacity-50" />
 
-        {/* Edge toggle handle — sits right on the sidebar's border, level with this separator */}
+        {/* Edge toggle handle — sits right on the sidebar's border, level with this separator.
+            Bureau uniquement (hidden md:flex) : il dépasse de 12px du bord du panneau, donc sur
+            mobile il restait visible en bord d'écran même tiroir fermé, et réduire le tiroir
+            mobile n'a de toute façon aucun sens. */}
         <TooltipProvider delayDuration={300}>
           <Tooltip>
             <TooltipTrigger asChild>
@@ -186,7 +211,7 @@ export function AppSidebar() {
                 type="button"
                 onClick={toggleSidebar}
                 aria-label={isCollapsed ? "Développer la barre latérale" : "Réduire la barre latérale"}
-                className="rounded-full border border-border bg-card shadow-md flex items-center justify-center text-muted-foreground hover:text-foreground hover:border-[#FFC107] transition-colors"
+                className="rounded-full border border-border bg-card shadow-md hidden md:flex items-center justify-center text-muted-foreground hover:text-foreground hover:border-[#FFC107] transition-colors"
                 style={{ position: "absolute", top: "50%", right: "-12px", transform: "translateY(-50%)", zIndex: 20, width: "24px", height: "24px" }}
               >
                 {isCollapsed ? <ChevronRight className="w-3.5 h-3.5" /> : <ChevronLeft className="w-3.5 h-3.5" />}
@@ -284,7 +309,9 @@ export function AppSidebar() {
               </button>
             </DropdownMenuTrigger>
           )}
-          <DropdownMenuContent align="end" side="right" className="w-56">
+          {/* Sur mobile, le tiroir occupe déjà presque toute la largeur : le menu s'ouvre au-dessus
+              du bouton plutôt qu'à sa droite, où il n'a pas la place. */}
+          <DropdownMenuContent align="end" side={isMobile ? "top" : "right"} className="w-56">
             <DropdownMenuLabel className="truncate">{user?.email ?? "Mon compte"}</DropdownMenuLabel>
             <DropdownMenuSeparator />
             {!isVerified && (

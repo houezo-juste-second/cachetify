@@ -109,7 +109,9 @@ export function ProtectedRoute({ children, requireAdmin = false }: ProtectedRout
                         ce <div> flex est la racine commune à chacune d'elles. Un correctif ici,
                         une seule fois, vaut mieux qu'ajouter min-w-0 sur chaque <main> de
                         chaque page une par une. */}
-                    <div className="min-w-0 flex-1">{children}</div>
+                    {/* pt-14 md:pt-0 : réserve la hauteur de la barre supérieure mobile (fixe,
+                        dans AppSidebar) au-dessus du contenu de chaque page. */}
+                    <div className="min-w-0 flex-1 pt-14 md:pt-0">{children}</div>
                 </div>
             ) : (
                 children
