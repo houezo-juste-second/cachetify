@@ -38,7 +38,7 @@ export function ContractMarkdownRenderer({ content }: { content: string }) {
     if (!titleConsumed && trimmed !== '' && !line.startsWith('#') && !SECTION_HEADER_RE.test(trimmed)) {
       titleConsumed = true
       elements.push(
-        <h1 key={i} className="text-2xl font-bold text-gray-900 mt-2 mb-4 pb-3 border-b-2 border-gray-200 uppercase tracking-wide text-center">
+        <h1 key={i} className="text-xl sm:text-2xl font-bold text-gray-900 mt-2 mb-4 pb-3 border-b-2 border-gray-200 uppercase sm:tracking-wide text-center">
           {formatInline(trimmed)}
         </h1>
       )
@@ -50,7 +50,7 @@ export function ContractMarkdownRenderer({ content }: { content: string }) {
     // Plain-text section header: "Article 3 - ...", "Chapitre II ...", "Préambule", "Annexe 1 ..."
     if (SECTION_HEADER_RE.test(trimmed) && trimmed.length < 140) {
       elements.push(
-        <h2 key={i} className="text-lg font-bold text-gray-800 mt-8 mb-3 pb-1 border-b border-gray-200 uppercase tracking-wide">
+        <h2 key={i} className="text-[15px] sm:text-lg font-bold text-gray-800 mt-6 sm:mt-8 mb-3 pb-1 border-b border-gray-200 uppercase sm:tracking-wide">
           {formatInline(trimmed)}
         </h2>
       )
@@ -58,7 +58,7 @@ export function ContractMarkdownRenderer({ content }: { content: string }) {
     // H1 (legacy Markdown)
     else if (line.startsWith('# ')) {
       elements.push(
-        <h1 key={i} className="text-2xl font-bold text-gray-900 mt-10 mb-4 pb-3 border-b-2 border-gray-200 uppercase tracking-wide text-center">
+        <h1 key={i} className="text-xl sm:text-2xl font-bold text-gray-900 mt-6 sm:mt-10 mb-4 pb-3 border-b-2 border-gray-200 uppercase sm:tracking-wide text-center">
           {formatInline(line.slice(2).trim())}
         </h1>
       )
@@ -66,7 +66,7 @@ export function ContractMarkdownRenderer({ content }: { content: string }) {
     // H2 (legacy Markdown)
     else if (line.startsWith('## ')) {
       elements.push(
-        <h2 key={i} className="text-lg font-bold text-gray-800 mt-8 mb-3 pb-1 border-b border-gray-200 uppercase tracking-wide">
+        <h2 key={i} className="text-[15px] sm:text-lg font-bold text-gray-800 mt-6 sm:mt-8 mb-3 pb-1 border-b border-gray-200 uppercase sm:tracking-wide">
           {formatInline(line.slice(3).trim())}
         </h2>
       )
@@ -74,7 +74,7 @@ export function ContractMarkdownRenderer({ content }: { content: string }) {
     // H3 (legacy Markdown)
     else if (line.startsWith('### ')) {
       elements.push(
-        <h3 key={i} className="text-base font-semibold text-gray-700 mt-6 mb-2">
+        <h3 key={i} className="text-[15px] sm:text-base font-semibold text-gray-700 mt-6 mb-2">
           {formatInline(line.slice(4).trim())}
         </h3>
       )
@@ -108,7 +108,7 @@ export function ContractMarkdownRenderer({ content }: { content: string }) {
         i++
       }
       elements.push(
-        <ul key={`ul-${i}`} className="list-disc list-inside space-y-1 my-3 pl-4">
+        <ul key={`ul-${i}`} className="list-disc list-inside space-y-1 my-3 pl-1 sm:pl-4">
           {listItems}
         </ul>
       )
@@ -126,7 +126,7 @@ export function ContractMarkdownRenderer({ content }: { content: string }) {
         i++
       }
       elements.push(
-        <ol key={`ol-${i}`} className="list-decimal list-inside space-y-1 my-3 pl-4">
+        <ol key={`ol-${i}`} className="list-decimal list-inside space-y-1 my-3 pl-1 sm:pl-4">
           {listItems}
         </ol>
       )
@@ -147,7 +147,7 @@ export function ContractMarkdownRenderer({ content }: { content: string }) {
     // Regular paragraph
     else {
       elements.push(
-        <p key={i} className="text-gray-800 leading-relaxed text-justify my-1">
+        <p key={i} className="text-gray-800 leading-relaxed text-left sm:text-justify my-1">
           {formatInline(line)}
         </p>
       )
@@ -157,11 +157,14 @@ export function ContractMarkdownRenderer({ content }: { content: string }) {
   }
 
   return (
+    // Mobile : 14px, titres plus petits et sans lettres espacées, texte aligné à gauche — à 375px
+    // de large, la justification ouvrait de grands trous entre les mots (environ 34 caractères
+    // par ligne). Le rendu sm: et au-delà reste celui d'avant.
     // lining-nums: Georgia (the font-serif fallback here) defaults to old-style figures —
     // uneven digit height, some with descenders — which reads as an inconsistent/odd font
     // wherever amounts, dates or article numbers appear. Lining figures keep every digit
     // the same height, aligned with the surrounding text, as expected in a legal document.
-    <div className="contract-content font-serif text-[15px] lining-nums tabular-nums">
+    <div className="contract-content font-serif text-[14px] sm:text-[15px] lining-nums tabular-nums">
       {elements}
       <p className="mt-8 pt-4 border-t border-border text-xs text-muted-foreground not-italic font-sans">
         Ce contrat a été rédigé avec l'assistance d'une intelligence artificielle. Il ne constitue pas un avis juridique et il est recommandé de le faire réviser par un professionnel du droit avant signature, en particulier pour un engagement à enjeu significatif.

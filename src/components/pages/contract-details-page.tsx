@@ -1009,10 +1009,10 @@ export function ContractDetailsPage({ id, created }: ContractDetailsPageProps) {
                   /* Marges de la feuille en classes responsive, plus en px fixes : les 64px de
                      chaque côté, ajoutés aux marges de la page et du fond gris, ne laissaient
                      qu'environ 135px de texte sur un écran de 375px (titres coupés en plein mot). */
-                  <div className="bg-gray-100 p-2 sm:p-6 sm:min-h-[900px]">
-                    <div className="max-w-[800px] mx-auto bg-white shadow-xl rounded-sm border border-gray-200">
+                  <div className="bg-gray-100 sm:p-6 sm:min-h-[900px]">
+                    <div className="max-w-[800px] mx-auto bg-white sm:shadow-xl rounded-sm sm:border border-gray-200">
                       {/* Watermark header */}
-                      <div className="border-b border-gray-100 flex flex-wrap items-center justify-between gap-2 px-5 sm:px-10 md:px-16 pt-6 sm:pt-10 pb-4">
+                      <div className="border-b border-gray-100 flex flex-wrap items-center justify-between gap-2 px-4 sm:px-10 md:px-16 pt-6 sm:pt-10 pb-4">
                         <div className="flex items-center gap-2">
                           <Shield className="w-4 h-4 text-purple-400" />
                           <span className="text-[10px] font-bold text-purple-400 uppercase tracking-widest">Cachetify</span>
@@ -1023,12 +1023,12 @@ export function ContractDetailsPage({ id, created }: ContractDetailsPageProps) {
                       </div>
 
                       {/* Contract body with markdown rendering */}
-                      <div className="px-5 sm:px-10 md:px-16 py-6 sm:py-10 sm:min-h-[700px] break-words">
+                      <div className="px-4 sm:px-10 md:px-16 py-6 sm:py-10 sm:min-h-[700px] break-words">
                         <ContractMarkdownRenderer content={contract.metadata?.content || ""} />
                       </div>
 
                       {/* Footer */}
-                      <div className="border-t border-gray-100 px-5 sm:px-10 md:px-16 pt-4 pb-8">
+                      <div className="border-t border-gray-100 px-4 sm:px-10 md:px-16 pt-4 pb-8">
                         <p className="text-[9px] text-gray-400 text-center">
                           Document généré et certifié par Cachetify • Ancré sur Polygon Blockchain
                           
